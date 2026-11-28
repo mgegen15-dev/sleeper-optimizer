@@ -72,5 +72,6 @@ def apply(snap, cfg, state, store):
         for pid, g in d.items():
             merged.setdefault(pid, set()).update(g)
     snap.ineligible = merged
+    starters = {str(p) for p in (snap.matchup(cfg["roster_id"]) or {}).get("starters") or []}
     return [f"{snap.pname(p)}: current game not lockable ({'manual' if p in man else 'seen benched after tip'})"
-            for p in merged]
+            for p in merged if p in starters]

@@ -94,6 +94,9 @@ class SleeperClient:
             stable.write_text(json.dumps(data), encoding="utf-8")
             if cnt < len(seen):
                 self.failures.append(f"matchups week {week}: {len(set(seen))} versions in {len(seen)} requests; used the majority ({cnt}/{len(seen)})")
+        elif getattr(self, "live_games", False):
+            data = json.loads(seen[-1])
+            self.failures.append(f"matchups week {week}: {len(set(seen))} versions in {len(seen)} requests while games are live; used the newest")
         elif stable.exists():
             data = json.loads(stable.read_text(encoding="utf-8"))
             self.failures.append(f"matchups week {week}: no majority ({cnt}/{len(seen)} best of {len(set(seen))} versions); "

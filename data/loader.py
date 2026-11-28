@@ -128,6 +128,8 @@ def load(cfg: dict, now: datetime | None = None, offline: bool = False, extra_pr
     W = int(state.get("week") or league["settings"].get("leg") or 1)
     last_reg = int(league["settings"].get("playoff_week_start", 19)) - 1
     rosters, users = c.rosters(lid), c.users(lid)
+    sched0 = c.schedule(season) or []
+    c.live_games = any(g.get("status") == "in_game" for g in sched0)
     matchups = {w: (c.matchups_consensus(lid, w) if (W - 1 <= w <= W and not offline) else c.matchups(lid, w, current=False))
                 for w in range(1, last_reg + 1)}
     players = c.players() or {}

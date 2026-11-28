@@ -379,6 +379,20 @@ def attach_alternatives(ctx, considered, snap):
                 card["also_text"] = (card["also_text"] + " " if card["also_text"] else "") + " ".join(extra)
             card["tiebreak"] = hit.get("tiebreak")
     if not ctx.get("move_cards"):
+        # a free agent who beats the lineup beyond noise AND clears the pickup bar is an ACTION, not an alternative
+        bar = ((getattr(snap, "_cfg", None) or {}).get("waivers") or {}).get("drop_threshold_pwin_pp", 3.0)
+        fa_best = None
+        for c in considered:
+            for r in c.get("runners_up") or []:
+                if r["source"] == "FA" and r["delta"] * 100 >= bar and r["delta"] > 2 * (r.get("se") or 0)                         and (fa_best is None or r["delta"] > fa_best[1]["delta"]):
+                    fa_best = (c, r)
+        if fa_best:
+            c, r = fa_best
+            ctx["move_cards"] = [dict(text=f"Pick up {r['name']} (free agent, instant add) for {r['drop']} and start him in {c['slot']} tonight",
+                                      dpwin=r["delta"], pickup=True,
+                                      also_text=f"{r['pwin'] * 100:.1f}% vs {c['pick']['pwin'] * 100:.1f}% keeping the lineup "
+                                                f"({r['delta'] * 100:+.1f} ± {(r.get('se') or 0) * 100:.1f}pp; pickup bar +{bar:.1f}pp)")]
+            return
         best = None
         for c in considered:
             b = c.get("best_alternative")
@@ -390,7 +404,7 @@ def attach_alternatives(ctx, considered, snap):
             dpp = b["delta"] * 100
             bar = ((getattr(snap, "_cfg", None) or {}).get("waivers") or {}).get("drop_threshold_pwin_pp", 3.0)
             if b["source"] == "FA":
-                why = [f"it's a pickup: {dpp:+.1f}pp this week is below the +{bar:.1f}pp bar for a roster move, and it costs {b['drop']}"]
+                why = [f"it's a pickup and {dpp:+.1f}pp this week doesn't clear the +{bar:.1f}pp bar (beyond noise) for a roster move; it costs {b['drop']}"]
             elif b.get("tie") or dpp <= 0:
                 why = [f"{dpp:+.1f}pp vs keeping the lineup" + (" (within noise)" if b.get("tie") else "")]
             else:
@@ -471,8 +485,12 @@ def build_view(snap, cfg, mode, me, book, locks, moves, in_lineup, lineup_date, 
             continue
         g = nxt(pid)
         starts = pid in in_lineup
-        rows.append(dict(group="BENCH", slot="BN", name=name, pill="BENCH", pts=None,
-                         reason=("Moves into the lineup tonight." if starts else (f"Next game {clock(g, today)}." if g else "No games left this week."))))
+        plays_tonight = g is not None and g.date == today
+        later = next((d_ for d_, a_ in sorted(me.plan.day_assign.items()) if pid in a_.values() and d_ > today), None)
+        reason = ("Moves into the lineup tonight." if starts and plays_tonight else
+                  (f"Goes in for his {clock(g, today)} game." if later and g else
+                   (f"Next game {clock(g, today)}." if g else "No games left this week.")))
+        rows.append(dict(group="BENCH", slot="BN", name=name, pill="BENCH", pts=None, reason=reason))
     # DON'T cards: tempting swaps that would bench an unlocked starter whose score still counts
     bench_tonight = [p for p in map(str, r["players"]) if p not in starters and p not in reserve and p not in in_lineup
                      and plays_on(p, lineup_date)]
