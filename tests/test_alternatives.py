@@ -75,3 +75,25 @@ def test_tiebreak_prefers_higher_projection_and_flags_sleeper_disagreement():
     ctx = dict(move_cards=[dict(text="Move A into UTIL, Nic Claxton to bench", dpwin=0.08)])
     M.attach_alternatives(ctx, considered, None)
     assert "start B instead" in ctx["move_cards"][0]["also_text"] and ctx["move_cards"][0]["tiebreak"]
+
+
+def test_free_agent_that_clears_the_bar_becomes_the_action():
+    from types import SimpleNamespace
+    snap = SimpleNamespace(_cfg={"waivers": {"drop_threshold_pwin_pp": 3.0}})
+    considered = [dict(slot="UTIL", slot_index=7, occupant="P.J. Washington", occupant_plays_tonight=False, moved=False,
+                       pick=dict(pid="k", name="keep", source="keep", drop=None, pwin=0.59),
+                       runners_up=[dict(pid="h", name="Buddy Hield", source="FA", drop="Keldon Johnson", pwin=0.632, delta=0.042,
+                                        se=0.001, tie=False)],
+                       best_alternative=None, all_options=[])]
+    ctx = dict(move_cards=[])
+    M.attach_alternatives(ctx, considered, snap)
+    card = ctx["move_cards"][0]
+    assert card["text"].startswith("Pick up Buddy Hield") and "Keldon Johnson" in card["text"] and card["pickup"]
+    from report import email as em
+    assert em.top_action(dict(ctx, waivers=None)) .startswith("Pick up Buddy Hield")
+    # below the bar -> no action, just the reason
+    considered[0]["runners_up"][0].update(delta=0.02, pwin=0.61)
+    considered[0]["best_alternative"] = considered[0]["runners_up"][0]
+    ctx2 = dict(move_cards=[])
+    M.attach_alternatives(ctx2, considered, snap)
+    assert not ctx2["move_cards"] and "doesn't clear the +3.0pp bar" in ctx2["best_alternative"]["text"]
