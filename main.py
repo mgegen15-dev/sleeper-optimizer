@@ -388,7 +388,8 @@ def attach_alternatives(ctx, considered, snap):
                     fa_best = (c, r)
         if fa_best:
             c, r = fa_best
-            ctx["move_cards"] = [dict(text=f"Pick up {r['name']} (free agent, instant add) for {r['drop']} and start him in {c['slot']} tonight",
+            dl = f", instant add until his {r['until']} tip" if r.get("until") else ", instant add"
+            ctx["move_cards"] = [dict(text=f"Pick up {r['name']} (free agent{dl}) for {r['drop']} and start him in {c['slot']} tonight",
                                       dpwin=r["delta"], pickup=True,
                                       also_text=f"{r['pwin'] * 100:.1f}% vs {c['pick']['pwin'] * 100:.1f}% keeping the lineup "
                                                 f"({r['delta'] * 100:+.1f} ± {(r.get('se') or 0) * 100:.1f}pp; pickup bar +{bar:.1f}pp)")]

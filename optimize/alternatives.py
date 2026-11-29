@@ -82,7 +82,10 @@ def evaluate(snap, cfg, book, me, opp_totals, draws, values_ros: dict, max_fa: i
             roster = [x for x in map(str, r["players"]) if x != drop] + [p]
             inp_f = team_inputs(snap, rid, roster_override=roster)
             pw, ev, tot = run(inp_f, s.index, p, bench_occ)
-            cands.append(dict(pid=p, name=snap.pname(p), source="FA", drop=snap.pname(drop), pwin=pw, ev=ev, tot=tot))
+            from optimize.waivers import waiver_status
+            ws = waiver_status(snap, p, cfg)
+            cands.append(dict(pid=p, name=snap.pname(p), source="FA", drop=snap.pname(drop), pwin=pw, ev=ev, tot=tot,
+                              until=ws["until"].strftime("%I:%M %p").lstrip("0") if ws.get("until") else None))
         if not cands:
             continue
         for c in cands:                      # E[pts] tonight (our blend) and Sleeper's own projection, for tie-breaks

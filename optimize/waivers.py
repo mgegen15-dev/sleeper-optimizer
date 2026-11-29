@@ -25,18 +25,30 @@ def free_agents(snap):
             if p.get("team") and p.get("active", True) and pid not in rostered and p.get("sport", "nba") == "nba"]
 
 
-def on_waivers(snap, pid, cfg) -> bool:
+def waiver_status(snap, pid, cfg) -> dict:
+    """Free-agent availability right now.
+    - dropped within waiver_clear_days -> on waivers until drop + waiver_clear_days
+    - waiver_after_game_start: once his game TODAY tips he goes on waivers (observed: clears the next day)
+    - otherwise an instant add - but only until his next tip today, if he plays today
+    Returns {"instant": bool, "until": datetime|None (instant-add deadline), "clears": date|None}."""
+    from datetime import datetime as _dt
     clear = int(snap.league["settings"].get("waiver_clear_days", 2))
-    cutoff_ms = (snap.now - timedelta(days=clear)).timestamp() * 1000
     for t in snap.transactions or []:
-        if (t.get("drops") or {}).get(pid) is not None and (t.get("created") or 0) >= cutoff_ms:
-            return True
-    if snap.league["settings"].get("waiver_after_game_start"):
-        team = snap.players.get(pid, {}).get("team")
-        today = snap.now.date().isoformat()
-        if any(g.date == today and g.started for g in snap.week_games(team)):
-            return True
-    return False
+        created = t.get("created") or 0
+        if (t.get("drops") or {}).get(pid) is not None and created >= (snap.now - timedelta(days=clear)).timestamp() * 1000:
+            when = _dt.fromtimestamp(created / 1000, snap.now.tzinfo)
+            return {"instant": False, "until": None, "clears": (when + timedelta(days=clear)).date()}
+    team = snap.players.get(pid, {}).get("team")
+    today = snap.now.date().isoformat()
+    todays = [g for g in snap.week_games(team) if g.date == today] if team else []
+    if snap.league["settings"].get("waiver_after_game_start") and any(g.started for g in todays):
+        return {"instant": False, "until": None, "clears": snap.now.date() + timedelta(days=1)}
+    nxt = next((g for g in todays if not g.started and g.tip), None)
+    return {"instant": True, "until": nxt.tip if nxt else None, "clears": None}
+
+
+def on_waivers(snap, pid, cfg) -> bool:
+    return not waiver_status(snap, pid, cfg)["instant"]
 
 
 def evaluate(snap, cfg, book, book_ros, me_week, opp_week, season, base_po, today_lineup: set, value_ros: dict):
@@ -89,7 +101,10 @@ def evaluate(snap, cfg, book, book_ros, me_week, opp_week, season, base_po, toda
             raw = wc["faab_k"] * dpo * 100 * budget / weeks_left
             bid = int(max(wc["faab_min_bid"], min(raw, wc["faab_max_frac"] * budget)))
         rec = dpo * 100 >= wc["drop_threshold_playoff_pp"] or dpw * 100 >= wc["drop_threshold_pwin_pp"]
+        ws = waiver_status(snap, c, cfg)
         out.append(dict(add=c, drop=drop, dpwin=dpw, dplayoff=dpo, bid=bid, waivers=wait, recommend=rec,
+                        clears=ws["clears"].strftime("%a") if ws.get("clears") else None,
+                        until=ws["until"].strftime("%I:%M %p").lstrip("0") if ws.get("until") else None,
                         add_mu=book.get(c).mu, drop_mu=book.get(drop).mu))
     out.sort(key=lambda d: -(d["dplayoff"] + d["dpwin"] / 10))
     return out

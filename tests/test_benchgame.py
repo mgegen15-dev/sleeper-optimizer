@@ -61,3 +61,27 @@ def test_matchup_consensus_needs_strict_majority(tmp_path):
     versions2 = iter([[{"roster_id": 1, "points": a}] for a in (5, 5, 5, 1, 2)])
     c.get = lambda url, fname, max_age_h=0: next(versions2)
     assert c.matchups_consensus("L", 6)[0]["points"] == 5                 # 3/5 majority -> used and saved as stable
+
+
+def test_waiver_status_instant_until_tip_then_waivers():
+    from optimize.waivers import waiver_status
+    from tests.test_locks import make_snap, t
+    snap = make_snap(now=t("2026-11-27", 17))                 # 5 PM: DEN plays 8 PM tonight
+    ws = waiver_status(snap, "2091", {})
+    assert ws["instant"] and ws["until"].hour == 20
+    snap = make_snap(now=t("2026-11-27", 20, 30))             # after his tip -> on waivers, clears tomorrow
+    for g in snap.team_games["DEN"]:
+        if g.date == "2026-11-27":
+            g.started = True
+    snap.league["settings"]["waiver_after_game_start"] = 1
+    ws = waiver_status(snap, "2091", {})
+    assert not ws["instant"] and str(ws["clears"]) == "2026-11-28"
+
+
+def test_recent_drop_puts_player_on_waivers():
+    from optimize.waivers import waiver_status
+    from tests.test_locks import make_snap, t
+    snap = make_snap(now=t("2026-11-27", 12))
+    snap.transactions = [{"drops": {"2065": 10}, "created": t("2026-11-26", 12).timestamp() * 1000}]
+    ws = waiver_status(snap, "2065", {})
+    assert not ws["instant"] and str(ws["clears"]) == "2026-11-28"
