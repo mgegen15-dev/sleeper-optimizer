@@ -175,10 +175,17 @@ def load(cfg: dict, now: datetime | None = None, offline: bool = False, extra_pr
     if not tips and any(g.get("week") == W and g["date"] >= today for g in sched):
         c.failures.append("ESPN scoreboard unavailable: tip times unknown, game status from Sleeper only")
     tx = c.transactions(lid, W) or []
+    season_tx = []
+    for w in range(1, W + 1):
+        season_tx += c.get(f"https://api.sleeper.app/v1/league/{lid}/transactions/{w}", f"transactions_week_{w}.json",
+                           0 if w == W else 1) or []
     stat_dates = {(r.get("team"), r.get("date")) for rows in stats.values() for r in rows or [] if r.get("stats")}
     snap = Snapshot(now, season, W, league, rosters, users, matchups, players, logs, proj, dict(team_games), tx,
                     c.failures, c.fetched, stat_dates)
     snap.offline = offline
+    from optimize.waivers import calibrate_rival_interest
+    snap.rival_interest = calibrate_rival_interest(season_tx, max(1, len(rosters or []) - 1),
+                                                   cfg.get("waivers", {}).get("rival_interest", 0.15))
     if cfg.get("private_api", {}).get("enabled", True):
         from pathlib import Path
         from data import sleeper_private as sp

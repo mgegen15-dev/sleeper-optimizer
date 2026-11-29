@@ -94,12 +94,13 @@ class TeamWeek:
         return float(self.totals.mean())
 
 
-def team_inputs(snap, rid: int, roster_override=None, available_from: dict | None = None, reported: dict | None = None) -> dict:
+def team_inputs(snap, rid: int, roster_override=None, available_from: dict | None = None, reported: dict | None = None,
+                extra_reserve=()) -> dict:
     if reported is None:
         reported = (getattr(snap, "reported_locks", None) or {}).get(rid)
     states = infer_slots(snap, rid, reported=reported)
     r = snap.roster(rid)
-    reserve = set(r.get("reserve") or [])
+    reserve = set(r.get("reserve") or []) | {str(p) for p in extra_reserve}
     roster = [str(p) for p in (roster_override if roster_override is not None else r["players"])]
     frozen = {s.index: s.x for s in states if s.locked}
     frozen_p = {s.pid for s in states if s.locked}

@@ -235,7 +235,8 @@ def analyse(snap, cfg, mode, timings, state=None):
             t = time.time()
             try:
                 res = wv.evaluate(snap, cfg, book, book_ros, me, opp, full, base, tonight | used, values)
-                waivers = [dict(w, add=snap.pname(w["add"]), drop=snap.pname(w["drop"])) for w in res]
+                waivers = [dict(w, add=snap.pname(w["add"]), drop=(snap.pname(w["drop"]) if w.get("drop") else None),
+                                ir_stash_name=(snap.pname(w["ir_stash"]) if w.get("ir_stash") else None)) for w in res]
             except Exception as e:
                 assumptions.append(f"Waiver analysis failed: {type(e).__name__}: {e}")
             timings["waivers_s"] = round(time.time() - t, 1)

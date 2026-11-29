@@ -119,7 +119,8 @@ def text(ctx) -> str:
             avail = (f" (waiver claim: submit by {w['claim_deadline']}, ~{w.get('p_claim', 1) * 100:.0f}% to win it at this bid)"
                      if w.get("waivers") and w.get("claim_deadline") else (" (waivers)" if w["waivers"] else
                      (f" (instant FA until his {w['until']} tip)" if w.get("until") else " (instant FA)")))
-            L.append(f"  +{w['add']} / -{w['drop']}  bid ${w['bid']}{avail}  "
+            who = f"move {w['ir_stash_name']} to IR" if w.get("ir_stash_name") else f"-{w['drop']}"
+            L.append(f"  +{w['add']} / {who}  bid ${w['bid']}{avail}  "
                      f"P(win) {_pp(w['dpwin'])}  playoffs {_pp(w['dplayoff'])}")
         if ctx.get("waivers") is not None and not rec:
             L.append("  No moves. Best available adds are below the bar.")
@@ -240,7 +241,7 @@ def html(ctx) -> str:
         card("News that moved the odds", "".join(f'<div class="t" style="font-size:13px;color:#374151;margin:0 0 6px">{escape(n)}</div>' for n in ctx["news"]))
     if ctx.get("waivers") is not None or ctx.get("trades") is not None or ctx.get("playoff") is not None:
         rec, watch = split_waivers(ctx.get("waivers"))
-        inner = "".join(_action_card("MOVE", f"Add {w['add']}, drop {w['drop']}",
+        inner = "".join(_action_card("MOVE", f"Add {w['add']}, " + (f"move {w['ir_stash_name']} to IR" if w.get("ir_stash_name") else f"drop {w['drop']}"),
                                      f"Bid ${w['bid']}{' (waivers)' if w['waivers'] else ' (instant free agent)'} · playoffs {_pp(w['dplayoff'])}", w["dpwin"]) for w in rec)
         if ctx.get("waivers") is not None and not rec:
             inner += '<div class="t" style="font-size:14px;color:#374151">No moves. Best available adds are below the bar.</div>'

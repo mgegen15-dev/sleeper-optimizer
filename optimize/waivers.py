@@ -76,12 +76,30 @@ def evaluate(snap, cfg, book, book_ros, me_week, opp_week, season, base_po, toda
     weeks_left = max(1, cfg["season"]["last_regular_week"] - snap.week + 1)
     base_pw = p_win(me_week.totals, opp_week.totals)
 
-    def run(cand, n):
-        roster = [p for p in r["players"] if p != drop] + [cand]
+    # IR instead of a drop: an open IR slot + an IR-eligible active player (per league reserve_allow_* settings).
+    # Cost: he can't start while on IR (his games this week are removed); he stays on the roster for later.
+    st_ = snap.league["settings"]
+    allowed = {"Out": st_.get("reserve_allow_out"), "Sus": st_.get("reserve_allow_sus"), "DTD": st_.get("reserve_allow_dtd"),
+               "GTD": st_.get("reserve_allow_dtd"), "Questionable": st_.get("reserve_allow_dtd"), "Doubtful": st_.get("reserve_allow_doubtful"),
+               "COV": st_.get("reserve_allow_cov"), "DNR": st_.get("reserve_allow_dnr"), "NA": st_.get("reserve_allow_na")}
+    open_ir = int(st_.get("reserve_slots", 0)) - len(reserve)
+    stash = None
+    if open_ir > 0:
+        elig = [p for p in r["players"] if p not in reserve and p not in frozen_p and p not in today_lineup
+                and allowed.get(snap.players.get(p, {}).get("injury_status") or "", 0)]
+        if elig:
+            stash = min(elig, key=lambda p: value_ros.get(p, 0.0) * book.get(p).p_play)
+
+    def run(cand, n, use_ir=False):
+        if use_ir and stash:
+            roster = list(r["players"]) + [cand]
+        else:
+            roster = [p for p in r["players"] if p != drop] + [cand]
         ws_ = waiver_status(snap, cand, cfg)
         wait = not ws_["instant"]
         avail = {cand: (ws_["clears"].isoformat() if wait and ws_.get("clears") else snap.now.date().isoformat())}
-        inp = team_inputs(snap, rid, roster_override=roster, available_from=avail)
+        inp = team_inputs(snap, rid, roster_override=roster, available_from=avail,
+                          extra_reserve=([stash] if (use_ir and stash) else []))
         dr = Draws(book, n, sims["seed"])
         opp_tot = opp_week.totals[:n]
         tw = solve_team(snap, rid, book, dr, vs=opp_tot, inp=inp, passes=1)
@@ -99,10 +117,13 @@ def evaluate(snap, cfg, book, book_ros, me_week, opp_week, season, base_po, toda
     screened.sort(reverse=True)
     out = []
     for _, c in screened[: wc["finalists"]]:
-        tw, roster, wait = run(c, sims["n_week"])
-        dpw = p_win(tw.totals, opp_week.totals) - base_pw
-        po, _ = season.run(rosters={rid: roster}, week_totals={rid: tw.totals})
-        dpo = po[rid] - base_po[rid]
+        options = []
+        for use_ir in ([False, True] if stash else [False]):
+            tw_, roster_, wait = run(c, sims["n_week"], use_ir)
+            dpw_ = p_win(tw_.totals, opp_week.totals) - base_pw
+            po_, _ = season.run(rosters={rid: roster_}, week_totals={rid: tw_.totals})
+            options.append((po_[rid] - base_po[rid] + dpw_ / 10, use_ir, tw_, roster_, dpw_, po_[rid] - base_po[rid]))
+        _, use_ir, tw, roster, dpw, dpo = max(options, key=lambda o: o[0])
         bid, p_claim = 0, 1.0
         if wait:
             raw = wc["faab_k"] * dpo * 100 * budget / weeks_left
@@ -111,7 +132,8 @@ def evaluate(snap, cfg, book, book_ros, me_week, opp_week, season, base_po, toda
         # a claim may fail: judge it on its expected gain
         rec = (dpo * p_claim * 100 >= wc["drop_threshold_playoff_pp"] or dpw * p_claim * 100 >= wc["drop_threshold_pwin_pp"])
         ws = waiver_status(snap, c, cfg)
-        out.append(dict(add=c, drop=drop, dpwin=dpw, dplayoff=dpo, bid=bid, waivers=wait, recommend=rec, p_claim=p_claim,
+        out.append(dict(add=c, drop=(None if use_ir else drop), ir_stash=(stash if use_ir else None),
+                        dpwin=dpw, dplayoff=dpo, bid=bid, waivers=wait, recommend=rec, p_claim=p_claim,
                         claim_deadline=(f"{ws['clears'] - timedelta(days=1):%a} 11:59 PM" if wait and ws.get("clears") else None),
                         clears=ws["clears"].strftime("%a") if ws.get("clears") else None,
                         until=ws["until"].strftime("%I:%M %p").lstrip("0") if ws.get("until") else None,
@@ -132,7 +154,7 @@ def claim_probability(snap, cfg, bid: int) -> float:
     (config, default 0.15). Equal bids go to the better waiver position (lower number), so a rival who can
     only match counts only if his waiver_position is better than ours."""
     wc = cfg["waivers"]
-    q = wc.get("rival_interest", 0.15)
+    q = getattr(snap, "rival_interest", None) or wc.get("rival_interest", 0.15)
     total = snap.league["settings"].get("waiver_budget", 0)
     me = snap.roster(cfg["roster_id"])
     my_pos = (me.get("settings") or {}).get("waiver_position", 99)
@@ -145,3 +167,26 @@ def claim_probability(snap, cfg, bid: int) -> float:
         if left > bid or (left == bid and st.get("waiver_position", 99) < my_pos):
             p *= (1 - q)
     return p
+
+
+
+def calibrate_rival_interest(transactions, n_rivals: int, prior=0.15, prior_n=4):
+    """From this season's waiver claims: share of claimed players that drew a competing (failed) claim,
+    turned into a per-rival chance: q = 1 - (1 - share)^(1/rivals). Shrunk toward the prior with prior_n
+    pseudo-claims because the sample is small."""
+    won, contested = set(), set()
+    for t in transactions or []:
+        if t.get("type") != "waiver":
+            continue
+        for p in (t.get("adds") or {}):
+            key = (p, t.get("leg"))
+            if t.get("status") == "complete":
+                won.add(key)
+            else:
+                contested.add(key)
+    n = len(won)
+    if n == 0:
+        return prior
+    share = len(won & contested) / n
+    q = 1 - (1 - share) ** (1 / max(1, n_rivals))
+    return (q * n + prior * prior_n) / (n + prior_n)

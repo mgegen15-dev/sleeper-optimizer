@@ -28,3 +28,23 @@ def test_deadline_alert_fires_once_before_tip():
     assert mode == "pregame" and label == "pickup-deadline"
     mode2, _, label2 = M.decide_auto(snap, cfg, state)
     assert label2 != "pickup-deadline"                        # once only
+
+
+def test_rival_interest_calibrated_from_claims():
+    from optimize.waivers import calibrate_rival_interest
+    tx = [{"type": "waiver", "status": "complete", "adds": {"a": 1}, "leg": 1},
+          {"type": "waiver", "status": "failed", "adds": {"a": 2}, "leg": 1},     # contested
+          {"type": "waiver", "status": "complete", "adds": {"b": 1}, "leg": 2},
+          {"type": "waiver", "status": "complete", "adds": {"c": 1}, "leg": 2},
+          {"type": "waiver", "status": "complete", "adds": {"d": 1}, "leg": 3}]
+    q = calibrate_rival_interest(tx, n_rivals=9, prior=0.15, prior_n=4)
+    raw = 1 - (1 - 0.25) ** (1 / 9)
+    assert abs(q - (raw * 4 + 0.15 * 4) / 8) < 1e-12
+    assert calibrate_rival_interest([], 9) == 0.15
+
+
+def test_ir_stash_keeps_player_but_removes_his_games():
+    from optimize.montecarlo import team_inputs
+    snap = make_snap()
+    inp = team_inputs(snap, 10, roster_override=["1380", "1272", "2091", "2065", "2090", "9999"], extra_reserve=["2065"])
+    assert "2065" not in inp["pool"] and "2065" in inp["roster"]
