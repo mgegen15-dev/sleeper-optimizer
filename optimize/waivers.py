@@ -78,8 +78,9 @@ def evaluate(snap, cfg, book, book_ros, me_week, opp_week, season, base_po, toda
 
     def run(cand, n):
         roster = [p for p in r["players"] if p != drop] + [cand]
-        wait = on_waivers(snap, cand, cfg)
-        avail = {cand: (snap.now.date() + timedelta(days=clear if wait else 0)).isoformat()}
+        ws_ = waiver_status(snap, cand, cfg)
+        wait = not ws_["instant"]
+        avail = {cand: (ws_["clears"].isoformat() if wait and ws_.get("clears") else snap.now.date().isoformat())}
         inp = team_inputs(snap, rid, roster_override=roster, available_from=avail)
         dr = Draws(book, n, sims["seed"])
         opp_tot = opp_week.totals[:n]
@@ -102,13 +103,16 @@ def evaluate(snap, cfg, book, book_ros, me_week, opp_week, season, base_po, toda
         dpw = p_win(tw.totals, opp_week.totals) - base_pw
         po, _ = season.run(rosters={rid: roster}, week_totals={rid: tw.totals})
         dpo = po[rid] - base_po[rid]
-        bid = 0
+        bid, p_claim = 0, 1.0
         if wait:
             raw = wc["faab_k"] * dpo * 100 * budget / weeks_left
             bid = int(max(wc["faab_min_bid"], min(raw, wc["faab_max_frac"] * budget)))
-        rec = dpo * 100 >= wc["drop_threshold_playoff_pp"] or dpw * 100 >= wc["drop_threshold_pwin_pp"]
+            p_claim = claim_probability(snap, cfg, bid)
+        # a claim may fail: judge it on its expected gain
+        rec = (dpo * p_claim * 100 >= wc["drop_threshold_playoff_pp"] or dpw * p_claim * 100 >= wc["drop_threshold_pwin_pp"])
         ws = waiver_status(snap, c, cfg)
-        out.append(dict(add=c, drop=drop, dpwin=dpw, dplayoff=dpo, bid=bid, waivers=wait, recommend=rec,
+        out.append(dict(add=c, drop=drop, dpwin=dpw, dplayoff=dpo, bid=bid, waivers=wait, recommend=rec, p_claim=p_claim,
+                        claim_deadline=(f"{ws['clears'] - timedelta(days=1):%a} 11:59 PM" if wait and ws.get("clears") else None),
                         clears=ws["clears"].strftime("%a") if ws.get("clears") else None,
                         until=ws["until"].strftime("%I:%M %p").lstrip("0") if ws.get("until") else None,
                         add_mu=book.get(c).mu, drop_mu=book.get(drop).mu))
@@ -119,3 +123,25 @@ def evaluate(snap, cfg, book, book_ros, me_week, opp_week, season, base_po, toda
 def value_ros_of(book_ros, snap, pid):
     from optimize.trades import player_week_value
     return player_week_value(book_ros, snap, pid)
+
+
+
+def claim_probability(snap, cfg, bid: int) -> float:
+    """Chance a FAAB claim at `bid` wins. Simple and explicit: each other team that can afford to outbid us
+    (remaining budget > bid) is assumed to put in a competing higher claim with probability rival_interest
+    (config, default 0.15). Equal bids go to the better waiver position (lower number), so a rival who can
+    only match counts only if his waiver_position is better than ours."""
+    wc = cfg["waivers"]
+    q = wc.get("rival_interest", 0.15)
+    total = snap.league["settings"].get("waiver_budget", 0)
+    me = snap.roster(cfg["roster_id"])
+    my_pos = (me.get("settings") or {}).get("waiver_position", 99)
+    p = 1.0
+    for r in snap.rosters:
+        if r["roster_id"] == cfg["roster_id"]:
+            continue
+        st = r.get("settings") or {}
+        left = total - (st.get("waiver_budget_used") or 0)
+        if left > bid or (left == bid and st.get("waiver_position", 99) < my_pos):
+            p *= (1 - q)
+    return p

@@ -57,6 +57,7 @@ schedule:
   cron_interval_min: 15        # matches the workflow cron; later than this counts as "catch-up"
   fallback_first_tip: "12:00"  # if tip times are unknown (ESPN down) but games exist, assume this
   lock_window_min: 45          # remind about an open lock call whose next game tips within 45 min
+  deadline_alert_min: 60       # re-check and alert this long before a pickup's tip / a claim's midnight deadline
   lock_batch_min: 120          # one reminder covers every open call tipping within 2 h
 
 season:
@@ -76,6 +77,7 @@ waivers:
   faab_min_bid: 1
   faab_max_frac: 0.5
   protect_starters_today: true     # never drop someone starting tonight
+  rival_interest: 0.15             # chance each rival who can outbid us also claims the same player
 
 trades:
   threshold_pp: 2.0       # flag trades that raise my playoff odds >= 2pp

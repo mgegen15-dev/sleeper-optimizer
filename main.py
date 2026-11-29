@@ -294,6 +294,20 @@ def analyse(snap, cfg, mode, timings, state=None):
         assumptions.append("Stats not yet posted for: " + ", ".join(snap.pname(s.pid) for s in stale) + " (treated as unknown).")
     assumptions += [f"SOURCE FAILURE: {f}" for f in snap.failures]
 
+    # deadlines for the scheduler: instant pickups close at the player's tip; claims at the nightly run
+    dl = []
+    for w in (waivers or []):
+        if not w.get("recommend"):
+            continue
+        if w.get("waivers") and w.get("claim_deadline"):
+            dl.append({"kind": "claim", "at": datetime.combine(snap.now.date(), datetime.min.time(), tzinfo=snap.now.tzinfo).replace(hour=23, minute=59).isoformat()})
+        elif w.get("until"):
+            team = snap.players.get(next((p for p, v in snap.players.items() if snap.pname(p) == w["add"]), ""), {}).get("team")
+            g = next((g for g in snap.week_games(team) if g.date == snap.now.date().isoformat() and g.tip and not g.started), None) if team else None
+            if g:
+                dl.append({"kind": "pickup", "at": g.tip.isoformat()})
+    if state is not None:
+        state["deadlines"] = dl
     n_actions = len(moves) + sum(1 for d in locks if d["decision"] == "LOCK") + sum(1 for w in waivers or [] if w["recommend"])
     ctx = dict(date=snap.now.strftime("%a %b %d"), pwin=pw, n_actions=n_actions, lineup_date=lineup_date,
                snapshot=dict(week=W, me=snap.team_name(rid), opp=snap.team_name(opp_rid), opp_owner=snap.owner_name(opp_rid),
@@ -570,6 +584,14 @@ def decide_auto(snap, cfg, state):
                                           have_games=bool(games_today))
     if send:
         return "pregame", [], label
+    # pickup / claim deadlines from the last analysed run: alert >= 45 min before, once each
+    for d in state.get("deadlines", []) or []:
+        at = datetime.fromisoformat(d["at"])
+        key = f"{d['kind']}:{d['at']}"
+        mins = (at - snap.now).total_seconds() / 60
+        if 0 < mins <= sc.get("deadline_alert_min", 60) and key not in state.get("deadline_alerts", []):
+            state.setdefault("deadline_alerts", []).append(key)
+            return "pregame", [], f"{d['kind']}-deadline"
     # lock window: an open call whose next game tips soon and hasn't been flagged yet
     calls = open_calls(snap, cfg)
     if sch.lock_window_due(snap.now, calls, set(state.get("lock_alerts", [])), sc["lock_window_min"]):
@@ -705,7 +727,7 @@ def _main(argv=None):
         timings["source_issues"] = len(snap.failures)
     ctx["assumptions"].append("Runtime: " + ", ".join(f"{k} {v}" for k, v in timings.items()))
     subj, txt, html = em.subject(ctx), em.text(ctx), em.html(ctx)
-    if label in ("late", "catch-up", "lock-window"):
+    if label in ("late", "catch-up", "lock-window", "pickup-deadline", "claim-deadline"):
         subj = subj.replace("Sleeper |", f"Sleeper ({label}) |", 1)
     if a.test:
         subj = "[TEST] " + subj

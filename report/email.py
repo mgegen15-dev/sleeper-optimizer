@@ -116,7 +116,8 @@ def text(ctx) -> str:
         L += ["", "WAIVERS & TRADES"]
         rec, watch = split_waivers(ctx.get("waivers"))
         for w in rec:
-            avail = (f" (on waivers, clears {w['clears']})" if w.get("waivers") and w.get("clears") else (" (waivers)" if w["waivers"] else
+            avail = (f" (waiver claim: submit by {w['claim_deadline']}, ~{w.get('p_claim', 1) * 100:.0f}% to win it at this bid)"
+                     if w.get("waivers") and w.get("claim_deadline") else (" (waivers)" if w["waivers"] else
                      (f" (instant FA until his {w['until']} tip)" if w.get("until") else " (instant FA)")))
             L.append(f"  +{w['add']} / -{w['drop']}  bid ${w['bid']}{avail}  "
                      f"P(win) {_pp(w['dpwin'])}  playoffs {_pp(w['dplayoff'])}")
