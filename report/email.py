@@ -110,6 +110,8 @@ def text(ctx) -> str:
                 L.append(f"    {r['slot']:<5} {r['name']:<24} {pill_tag(r):<14} {r['reason']}")
                 if r.get("proof"):
                     L.append(f"          {r['proof']}")
+                if r.get("why_not_pull"):
+                    L.append(f"          {r['why_not_pull']}")
     if ctx.get("news"):
         L += ["", "NEWS THAT MOVED THE ODDS"] + [f"  - {n}" for n in ctx["news"]]
     if ctx.get("waivers") is not None or ctx.get("trades") is not None or ctx.get("playoff") is not None:
@@ -232,7 +234,8 @@ def html(ctx) -> str:
                           f'<td class="m" style="width:44px;font-size:12px;color:#6b7280;padding:7px 0;border-top:1px solid #eef0f3;vertical-align:top">{escape(r["slot"])}</td>'
                           f'<td style="padding:7px 6px;border-top:1px solid #eef0f3"><div class="t" style="font-size:14px;font-weight:600;color:#111827">{escape(r["name"])}</div>'
                           f'<div class="m" style="font-size:12px;color:#6b7280">{escape(r["reason"])}</div>'
-                          + (f'<div class="m" style="font-size:11px;color:#9ca3af">{escape(r["proof"])}</div>' if r.get("proof") else "") + '</td>'
+                          + (f'<div class="m" style="font-size:11px;color:#9ca3af">{escape(r["proof"])}</div>' if r.get("proof") else "")
+                          + (f'<div class="m" style="font-size:11px;color:#9ca3af">{escape(r["why_not_pull"])}</div>' if r.get("why_not_pull") else "") + '</td>'
                           f'<td align="right" style="padding:7px 0;border-top:1px solid #eef0f3;vertical-align:top">{_pill_html(r)}</td></tr>')
             inner += "</table>"
         card("Where every player stands", inner)

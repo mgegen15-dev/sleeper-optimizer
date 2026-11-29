@@ -18,8 +18,9 @@ from optimize.lock import infer_slots
 
 
 class Draws:
-    def __init__(self, book: ModelBook, n: int, seed: int):
+    def __init__(self, book: ModelBook, n: int, seed: int, live: dict | None = None):
         self.book, self.n, self.seed = book, n, seed
+        self.live = live
         self._c = {}
 
     def get(self, pid: str, game) -> np.ndarray:
@@ -29,7 +30,14 @@ class Draws:
             rng = np.random.default_rng(stable_seed(self.seed, pid, game.date))
             playing = rng.random(self.n) < m.p_play
             idx = rng.integers(0, len(m.R), self.n)
-            self._c[key] = np.where(playing, m.mu * fac * m.R[idx], 0.0)
+            full = m.mu * fac * m.R[idx]
+            live = (self.live or {}).get(pid)
+            rem = getattr(game, "remaining", None)
+            if getattr(game, "started", False) and not getattr(game, "final", False) and live is not None and rem is not None:
+                # game in progress: what he has + a pro-rated share of a normal game for the time left
+                self._c[key] = live + rem * full
+            else:
+                self._c[key] = np.where(playing, full, 0.0)
         return self._c[key]
 
 

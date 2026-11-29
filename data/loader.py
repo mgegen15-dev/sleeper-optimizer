@@ -25,6 +25,7 @@ class Game:
     tip: datetime | None = None   # Central time
     started: bool = False
     final: bool = False
+    remaining: float | None = None   # share of the game still to play (live games only), from the ESPN clock
 
 
 @dataclass
@@ -93,6 +94,20 @@ class Snapshot:
         return f"{p.get('first_name', '')} {p.get('last_name', '')}".strip() or pid
 
 
+def remaining_share(status: dict):
+    """ESPN live status -> share of a 48-minute game still to play (None if unknown)."""
+    try:
+        period = int(status.get("period") or 0)
+        clock = float(status.get("clock") or 0.0)          # seconds left in the period
+        if period <= 0:
+            return 1.0
+        if period > 4:
+            return max(0.0, clock / 60.0 / 48.0)
+        return max(0.0, ((4 - period) * 12 * 60 + clock) / (48 * 60))
+    except (TypeError, ValueError):
+        return None
+
+
 def build_logs(stats_by_week: dict, scoring: dict) -> dict:
     logs = defaultdict(list)
     for w, rows in stats_by_week.items():
@@ -153,7 +168,8 @@ def load(cfg: dict, now: datetime | None = None, offline: bool = False, extra_pr
             stt = ev["competitions"][0]["status"]["type"]
             for comp in ev["competitions"][0]["competitors"]:
                 ab = comp["team"]["abbreviation"]
-                tips[(d, ESPN2SLP.get(ab, ab))] = (tip, stt.get("state"), bool(stt.get("completed")))
+                tips[(d, ESPN2SLP.get(ab, ab))] = (tip, stt.get("state"), bool(stt.get("completed")),
+                                                   remaining_share(ev["competitions"][0]["status"]))
     team_games = defaultdict(list)
     for g in sched:
         for side, other in (("home", "away"), ("away", "home")):
@@ -164,6 +180,8 @@ def load(cfg: dict, now: datetime | None = None, offline: bool = False, extra_pr
                 gm.tip = info[0]
                 gm.started = info[1] in ("in", "post") or info[0] <= now
                 gm.final = info[2] or info[1] == "post"
+                if gm.started and not gm.final:
+                    gm.remaining = info[3]
             if g.get("status") == "complete":
                 gm.started = gm.final = True
             elif g.get("status") not in (None, "pre_game"):
@@ -184,6 +202,10 @@ def load(cfg: dict, now: datetime | None = None, offline: bool = False, extra_pr
     snap = Snapshot(now, season, W, league, rosters, users, matchups, players, logs, proj, dict(team_games), tx,
                     c.failures, c.fetched, stat_dates)
     snap.offline = offline
+    snap.live_points = {}
+    for m in matchups.get(W) or []:
+        for pid, pts in (m.get("players_points") or {}).items():
+            snap.live_points[str(pid)] = float(pts or 0.0)
     snap.unstable_weeks = set(getattr(c, "unstable_weeks", set()))
     from optimize.waivers import calibrate_rival_interest
     snap.rival_interest = calibrate_rival_interest(season_tx, max(1, len(rosters or []) - 1),

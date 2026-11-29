@@ -213,7 +213,7 @@ def conditional_swaps(snap, cfg, book, me, opp_totals, draws_seed, n, bench_ok=0
         a.per_date.setdefault(g.date, {})["p"] = cfg["model"]["injury_play_prob"]["healthy"]
         b2.news[pid] = a
         b2._news_cache = {}
-        dr = Draws(b2, n, draws_seed)
+        dr = Draws(b2, n, draws_seed, live=getattr(snap, "live_points", None))
         keep_inp = dict(inp)                       # baseline = tonight's planned lineup, held fixed
         keep_inp["pinned"] = {**inp["pinned"], **{(p_, day): sl_ for sl_, p_ in tonight.items()}}
         base = simulate_plan(build_plan(b2, keep_inp, choices), dr)
@@ -234,3 +234,48 @@ def conditional_swaps(snap, cfg, book, me, opp_totals, draws_seed, n, bench_ok=0
             out.append(dict(player=snap.pname(pid), replaces=snap.pname(occ), slot=inp["slot_names"][sl], gain=d, se=se,
                             before=og.tip.strftime("%I:%M %p").lstrip("0") if og and og.tip else None))
     return out
+
+
+
+def why_not_pull(snap, cfg, book, me, opp_totals, draws):
+    """For each unlocked starter: P(win) if he stays vs if he is pulled right now (his current / live points
+    and his lock option for this game are forfeited; the slot goes to the best player who still has a game
+    later, re-planned on the same simulated paths). Returns {pid: {...}}."""
+    from data.news import game_model
+    from optimize.selfcheck import beats, paired
+    rid = cfg["roster_id"]
+    inp = me.inputs
+    choices = {d.slot_index: d.choice for d in me.decisions}
+    keep = me.totals
+    out = {}
+    for s in inp["states"]:
+        if not s.pid or s.locked or s.index in inp["frozen"]:
+            continue
+        inp2 = dict(inp)
+        inp2["pool"] = [p for p in inp["pool"] if p != s.pid]
+        inp2["games"] = {p: gl for p, gl in inp["games"].items() if p != s.pid}
+        inp2["pinned"] = {k: v for k, v in inp["pinned"].items() if k[0] != s.pid}
+        inp2["options"] = {k: v for k, v in inp["options"].items() if k != s.index}
+        inp2["states"] = [x if x.index != s.index else _no_option(x) for x in inp["states"]]
+        ch = {k: v for k, v in choices.items() if k != s.index}
+        pl = build_plan(book, inp2, ch)
+        tot = simulate_plan(pl, draws)
+        d, se = paired(keep, tot, opp_totals)
+        nxt = pl.slots[s.index].seq[0] if pl.slots[s.index].seq else None
+        live = (getattr(snap, "live_points", None) or {}).get(s.pid)
+        cur = s.x if s.x is not None else (live if s.in_progress is not None else None)
+        rep = None
+        if nxt:
+            m, f = game_model(book, nxt.pid, nxt.game)
+            rep = dict(name=snap.pname(nxt.pid), tip=nxt.game.tip.strftime("%I:%M %p").lstrip("0") if nxt.game.tip else nxt.game.date,
+                       day=nxt.game.date, e=m.expected(f))
+        out[s.pid] = dict(keep_minus_pull=d, se=se, current=cur, in_progress=s.in_progress is not None,
+                          replacement=rep, pull_better=beats(-d, se))
+    return out
+
+
+def _no_option(state):
+    import copy as _copy
+    x = _copy.copy(state)
+    x.x, x.open_decision = None, False
+    return x

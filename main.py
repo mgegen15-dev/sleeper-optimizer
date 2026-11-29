@@ -97,7 +97,7 @@ def analyse(snap, cfg, mode, timings, state=None):
             print(f"news_llm usage: {u['input_tokens']} in / {u['output_tokens']} out tokens, ~${u['usd']}")
     else:
         snap.lock_notes = list(getattr(snap, "lock_notes", [])) + llm_notes   # shown under Assumptions
-    draws = Draws(book, sims["n_week"], sims["seed"])
+    draws = Draws(book, sims["n_week"], sims["seed"], live=getattr(snap, "live_points", None))
     t = time.time()
     opp_rid = snap.opponent_rid(rid)
     teams = {}
@@ -327,6 +327,27 @@ def analyse(snap, cfg, mode, timings, state=None):
         snap.failures.append(f"Calibration logging failed ({type(e).__name__})")
     snap._cfg = cfg
     ctx.update(build_view(snap, cfg, mode, me, book, locks, moves, tonight | used, lineup_date, plays_on, ctx))
+    # "Why not pull him?" for every unlocked starter, on the same paths
+    try:
+        wnp = alt.why_not_pull(snap, cfg, book, me, opp.totals, draws)
+    except Exception as e:
+        wnp = {}
+        snap.failures.append(f"'Why not pull' check failed ({type(e).__name__})")
+    for row in ctx.get("players") or []:
+        pid = next((s.pid for s in me.states if s.pid and snap.pname(s.pid) == row["name"]), None)
+        w = wnp.get(pid)
+        if row["group"] != "OPEN" or not w:
+            continue
+        st_ = next((s for s in me.states if s.pid == pid), None)
+        fa = None
+        for c in considered:
+            if st_ is not None and c["slot_index"] == st_.index:
+                fa = next((r for r in c.get("runners_up") or [] if r["source"] == "FA"), None)
+        row["why_not_pull"] = why_not_pull_text(row["name"], w, fa)
+        if w["pull_better"] and w["replacement"]:
+            ctx.setdefault("move_cards", []).append(dict(
+                text=f"Pull {row['name']} now for {w['replacement']['name']} ({w['replacement']['tip']})",
+                dpwin=-w["keep_minus_pull"], also_text=row["why_not_pull"]))
     try:
         ctx["conditional"] = alt.conditional_swaps(snap, cfg, book, me, opp.totals, sims["seed"], sims["n_week"])
     except Exception as e:
@@ -428,6 +449,21 @@ def attach_alternatives(ctx, considered, snap):
             ctx["best_alternative"] = dict(slot=c["slot"], name=b["name"], source=b["source"], drop=b["drop"], pwin=b["pwin"],
                                            delta=b["delta"], tie=b["tie"],
                                            text=f"Best alternative: {b['name']} ({src}) into {c['slot']} — {b['pwin'] * 100:.1f}%; lost because " + ", ".join(why) + ".")
+
+
+def why_not_pull_text(name, w, fa=None):
+    last = name.split()[-1]
+    cur = w.get("current")
+    forfeit = (f"pulling {last} throws away his {cur:.1f}" + (" (live)" if w.get("in_progress") else "")) if cur else f"pulling {last} gives up his remaining games"
+    rep = w.get("replacement")
+    alt_txt = (f"the best later option on your roster is {rep['name']} ({rep['tip']}) projecting ~{rep['e']:.0f}" if rep
+               else "nobody on your roster has a later game to fill the slot")
+    if fa:
+        alt_txt += (f"; the best free agent, {fa['name']}{' (' + fa['until'] + ')' if fa.get('until') else ''}, "
+                    f"would be {fa['delta'] * 100:+.1f} ± {(fa.get('se') or 0) * 100:.1f}pp vs keeping him")
+    d, se = w["keep_minus_pull"], w["se"]
+    verdict = (f"keep {d * 100:+.1f} ± {se * 100:.1f}pp" if d >= 0 else f"pull {(-d) * 100:+.1f} ± {se * 100:.1f}pp")
+    return f"Why not pull him? {forfeit}; {alt_txt}. {verdict}."
 
 
 def clock(g, today):

@@ -100,13 +100,13 @@ def evaluate(snap, cfg, book, book_ros, me_week, opp_week, season, base_po, toda
         avail = {cand: (ws_["clears"].isoformat() if wait and ws_.get("clears") else snap.now.date().isoformat())}
         inp = team_inputs(snap, rid, roster_override=roster, available_from=avail,
                           extra_reserve=([stash] if (use_ir and stash) else []))
-        dr = Draws(book, n, sims["seed"])
+        dr = Draws(book, n, sims["seed"], live=getattr(snap, "live_points", None))
         opp_tot = opp_week.totals[:n]
         tw = solve_team(snap, rid, book, dr, vs=opp_tot, inp=inp, passes=1)
         return tw, roster, wait
 
     screened = []
-    base_small = solve_team(snap, rid, book, Draws(book, sims["n_screen"], sims["seed"]),
+    base_small = solve_team(snap, rid, book, Draws(book, sims["n_screen"], sims["seed"], live=getattr(snap, "live_points", None)),
                             vs=opp_week.totals[: sims["n_screen"]], inp=team_inputs(snap, rid), passes=1)
     base_small_pw = p_win(base_small.totals, opp_week.totals[: sims["n_screen"]])
     for c in fas:

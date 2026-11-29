@@ -1,0 +1,37 @@
+import yaml
+
+import main as M
+from model.distributions import ModelBook
+from optimize import alternatives as alt
+from optimize.montecarlo import Draws, solve_team
+from tests.test_locks import make_snap
+
+CFG = yaml.safe_load(open("config.yaml", encoding="utf-8"))
+CFG["locks"]["ineligible"] = {}
+
+
+def test_why_not_pull_for_each_open_starter():
+    snap = make_snap(jerome=12.0)
+    book = ModelBook(snap.logs, snap.players, snap.proj, CFG)
+    dr = Draws(book, 4000, 5)
+    opp = solve_team(snap, 8, book, dr)
+    me = solve_team(snap, 10, book, dr, vs=opp.totals)
+    w = alt.why_not_pull(snap, CFG, book, me, opp.totals, dr)
+    open_pids = {s.pid for s in me.states if s.pid and not s.locked and s.index not in me.inputs["frozen"]}
+    assert open_pids and set(w) == open_pids
+    for v in w.values():
+        assert "keep_minus_pull" in v and v["se"] >= 0
+    txt = M.why_not_pull_text("Payton Pritchard", dict(current=18.0, in_progress=True, keep_minus_pull=0.05, se=0.002,
+                                                       replacement=dict(name="Derik Queen", tip="5:00 PM", e=25.0)),
+                              fa=dict(name="Charles Bassey", until="7:30 PM", delta=-0.03, se=0.002))
+    assert txt.startswith("Why not pull him? pulling Pritchard throws away his 18.0 (live)")
+    assert "Derik Queen (5:00 PM) projecting ~25" in txt and "Charles Bassey (7:30 PM)" in txt and "keep +5.0 ± 0.2pp" in txt
+
+
+def test_live_game_draws_start_from_current_points():
+    from data.loader import Game
+    snap = make_snap()
+    book = ModelBook(snap.logs, snap.players, snap.proj, CFG)
+    g = Game("x", "2026-11-27", 6, "MIA", "XXX", True, started=True, final=False, remaining=0.25)
+    d = Draws(book, 2000, 1, live={"1380": 40.0}).get("1380", g)
+    assert d.min() >= 40.0 and d.mean() < 40.0 + 0.4 * book.get("1380").mu
