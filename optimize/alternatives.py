@@ -269,8 +269,42 @@ def why_not_pull(snap, cfg, book, me, opp_totals, draws):
             m, f = game_model(book, nxt.pid, nxt.game)
             rep = dict(name=snap.pname(nxt.pid), tip=nxt.game.tip.strftime("%I:%M %p").lstrip("0") if nxt.game.tip else nxt.game.date,
                        day=nxt.game.date, e=m.expected(f))
+        # free agents who can still be added and play later: pull + add + start him in this slot
+        from optimize.waivers import free_agents, waiver_status
+        from optimize.montecarlo import team_inputs
+        r_ = snap.roster(rid)
+        reserve_ = set(r_.get("reserve") or [])
+        starters_ = {x.pid for x in inp["states"] if x.pid}
+        droppable = [p for p in map(str, r_["players"]) if p not in reserve_ and p not in starters_]
+        best_fa = None
+        fa_pool = []
+        for p in free_agents(snap):
+            ws = waiver_status(snap, p, cfg)
+            team = snap.players.get(p, {}).get("team")
+            g_ = next((g for g in snap.week_games(team) if not g.started), None) if team else None
+            if not ws["instant"] or g_ is None or book.get(p).gp < cfg["waivers"]["min_gp"]:
+                continue
+            m_, f_ = game_model(book, p, g_)
+            fa_pool.append((m_.expected(f_), p, g_))
+        for _, p, g_ in sorted(fa_pool, key=lambda z: z[0], reverse=True)[:3]:
+            if not droppable:
+                break
+            drop = droppable[0]
+            roster = [x for x in map(str, r_["players"]) if x != drop] + [p]
+            inp3 = team_inputs(snap, rid, roster_override=roster)
+            inp3["pool"] = [x for x in inp3["pool"] if x != s.pid]
+            inp3["games"] = {k: v for k, v in inp3["games"].items() if k != s.pid}
+            inp3["pinned"] = {**{k: v for k, v in inp3["pinned"].items() if k[0] != s.pid}, (p, g_.date): s.index}
+            inp3["options"] = {k: v for k, v in inp3["options"].items() if k != s.index}
+            inp3["states"] = [x if x.index != s.index else _no_option(x) for x in inp3["states"]]
+            t3 = simulate_plan(build_plan(book, inp3, ch), draws)
+            d3, se3 = paired(keep, t3, opp_totals)
+            if best_fa is None or d3 < best_fa["keep_minus"]:
+                best_fa = dict(name=snap.pname(p), tip=g_.tip.strftime("%I:%M %p").lstrip("0") if g_.tip else g_.date,
+                               keep_minus=d3, se=se3, drop=snap.pname(drop))
         out[s.pid] = dict(keep_minus_pull=d, se=se, current=cur, in_progress=s.in_progress is not None,
-                          replacement=rep, pull_better=beats(-d, se))
+                          replacement=rep, pull_better=beats(-d, se), best_fa=best_fa,
+                          fa_better=bool(best_fa and beats(-best_fa["keep_minus"], best_fa["se"])))
     return out
 
 

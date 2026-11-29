@@ -23,7 +23,7 @@ def test_why_not_pull_for_each_open_starter():
         assert "keep_minus_pull" in v and v["se"] >= 0
     txt = M.why_not_pull_text("Payton Pritchard", dict(current=18.0, in_progress=True, keep_minus_pull=0.05, se=0.002,
                                                        replacement=dict(name="Derik Queen", tip="5:00 PM", e=25.0)),
-                              fa=dict(name="Charles Bassey", until="7:30 PM", delta=-0.03, se=0.002))
+                              fa=dict(name="Charles Bassey", tip="7:30 PM", keep_minus=0.03, se=0.002))
     assert txt.startswith("Why not pull him? pulling Pritchard throws away his 18.0 (live)")
     assert "Derik Queen (5:00 PM) projecting ~25" in txt and "Charles Bassey (7:30 PM)" in txt and "keep +5.0 ± 0.2pp" in txt
 

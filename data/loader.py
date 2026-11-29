@@ -202,10 +202,22 @@ def load(cfg: dict, now: datetime | None = None, offline: bool = False, extra_pr
     snap = Snapshot(now, season, W, league, rosters, users, matchups, players, logs, proj, dict(team_games), tx,
                     c.failures, c.fetched, stat_dates)
     snap.offline = offline
+    # live points for games in progress come from today's stat line (the matchup feed's players_points can show
+    # an older game for players who haven't scored yet)
+    today_s = now.date().isoformat()
     snap.live_points = {}
-    for m in matchups.get(W) or []:
-        for pid, pts in (m.get("players_points") or {}).items():
-            snap.live_points[str(pid)] = float(pts or 0.0)
+    for t_, gl in team_games.items():
+        for g in gl:
+            if g.started and not g.final and g.date == today_s:
+                for pid, logs_ in logs.items():
+                    lg = next((x for x in logs_ if x.date == today_s and x.team == t_), None)
+                    if lg is not None:
+                        snap.live_points[pid] = lg.fp
+    for rid_ in (r["roster_id"] for r in rosters or []):
+        for pid in (next((r for r in rosters if r["roster_id"] == rid_), {}) .get("players") or []):
+            team = players.get(str(pid), {}).get("team")
+            if any(g.started and not g.final and g.date == today_s for g in team_games.get(team, [])):
+                snap.live_points.setdefault(str(pid), 0.0)
     snap.unstable_weeks = set(getattr(c, "unstable_weeks", set()))
     from optimize.waivers import calibrate_rival_interest
     snap.rival_interest = calibrate_rival_interest(season_tx, max(1, len(rosters or []) - 1),

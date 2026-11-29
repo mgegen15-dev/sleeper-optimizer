@@ -338,12 +338,12 @@ def analyse(snap, cfg, mode, timings, state=None):
         w = wnp.get(pid)
         if row["group"] != "OPEN" or not w:
             continue
-        st_ = next((s for s in me.states if s.pid == pid), None)
-        fa = None
-        for c in considered:
-            if st_ is not None and c["slot_index"] == st_.index:
-                fa = next((r for r in c.get("runners_up") or [] if r["source"] == "FA"), None)
-        row["why_not_pull"] = why_not_pull_text(row["name"], w, fa)
+        row["why_not_pull"] = why_not_pull_text(row["name"], w, w.get("best_fa"))
+        if w.get("fa_better") and not w["pull_better"]:
+            b = w["best_fa"]
+            ctx.setdefault("move_cards", []).append(dict(
+                text=f"Pull {row['name']} now: pick up {b['name']} (instant until his {b['tip']} tip) for {b['drop']} and start him",
+                dpwin=-b["keep_minus"], also_text=row["why_not_pull"]))
         if w["pull_better"] and w["replacement"]:
             ctx.setdefault("move_cards", []).append(dict(
                 text=f"Pull {row['name']} now for {w['replacement']['name']} ({w['replacement']['tip']})",
@@ -459,8 +459,8 @@ def why_not_pull_text(name, w, fa=None):
     alt_txt = (f"the best later option on your roster is {rep['name']} ({rep['tip']}) projecting ~{rep['e']:.0f}" if rep
                else "nobody on your roster has a later game to fill the slot")
     if fa:
-        alt_txt += (f"; the best free agent, {fa['name']}{' (' + fa['until'] + ')' if fa.get('until') else ''}, "
-                    f"would be {fa['delta'] * 100:+.1f} ± {(fa.get('se') or 0) * 100:.1f}pp vs keeping him")
+        alt_txt += (f"; the best free agent, {fa['name']} ({fa['tip']}), would be "
+                    f"{-fa['keep_minus'] * 100:+.1f} ± {fa['se'] * 100:.1f}pp vs keeping him")
     d, se = w["keep_minus_pull"], w["se"]
     verdict = (f"keep {d * 100:+.1f} ± {se * 100:.1f}pp" if d >= 0 else f"pull {(-d) * 100:+.1f} ± {se * 100:.1f}pp")
     return f"Why not pull him? {forfeit}; {alt_txt}. {verdict}."
@@ -525,8 +525,10 @@ def build_view(snap, cfg, mode, me, book, locks, moves, in_lineup, lineup_date, 
             rows.append(dict(group="OPEN", slot=s.slot, name=name, pill="RIDE", pts=s.x,
                              reason=f"Has {s.x:.1f}, needs {d.threshold:.1f} to lock. {clock(g, today)} is his better shot."))
             continue
-        rows.append(dict(group="OPEN", slot=s.slot, name=name, pill="RIDE", pts=s.x,
-                         reason=(f"Next game {clock(g, today)}." if g else "No games left; his score stands if he stays in.")))
+        live_now = (getattr(snap, "live_points", None) or {}).get(s.pid)
+        rows.append(dict(group="OPEN", slot=s.slot, name=name, pill="RIDE", pts=(live_now if s.in_progress is not None else s.x),
+                         reason=(f"Playing now: {live_now:.1f} so far." if s.in_progress is not None and live_now is not None else
+                                 (f"Next game {clock(g, today)}." if g else "No games left; his score stands if he stays in."))))
     for pid in map(str, r["players"]):
         if pid in starters:
             continue
