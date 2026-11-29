@@ -452,18 +452,25 @@ def attach_alternatives(ctx, considered, snap):
 
 
 def why_not_pull_text(name, w, fa=None):
+    """One comparison only: keeping him vs the BEST realistic alternative (a roster player who plays later, or an
+    addable free agent). An empty-slot comparison appears only when no replacement exists."""
     last = name.split()[-1]
     cur = w.get("current")
-    forfeit = (f"pulling {last} throws away his {cur:.1f}" + (" (live)" if w.get("in_progress") else "")) if cur else f"pulling {last} gives up his remaining games"
+    forfeit = (f"pulling {last} throws away his {cur:.1f}" + (" (live)" if w.get("in_progress") else "")) if cur         else f"pulling {last} gives up his remaining games"
     rep = w.get("replacement")
-    alt_txt = (f"the best later option on your roster is {rep['name']} ({rep['tip']}) projecting ~{rep['e']:.0f}" if rep
-               else "nobody on your roster has a later game to fill the slot")
+    options = []
+    if rep:   # roster replacement: the pull scenario re-plans with him in the slot
+        options.append((w["keep_minus_pull"], w["se"], f"{rep['name']} from your bench ({rep['tip']}, ~{rep['e']:.0f})"))
     if fa:
-        alt_txt += (f"; the best free agent, {fa['name']} ({fa['tip']}), would be "
-                    f"{-fa['keep_minus'] * 100:+.1f} ± {fa['se'] * 100:.1f}pp vs keeping him")
+        options.append((fa["keep_minus"], fa["se"], f"picking up {fa['name']} ({fa['tip']}) for {fa.get('drop', 'your last bench player')}"))
+    if options:
+        d, se, who = min(options, key=lambda o: o[0])          # the alternative that comes closest to (or beats) keeping
+        verdict = (f"keeping him beats it by {d * 100:+.1f} ± {se * 100:.1f}pp" if d >= 0
+                   else f"that is better by {(-d) * 100:+.1f} ± {se * 100:.1f}pp")
+        return f"Why not pull him? {forfeit}; the best alternative is {who} - {verdict}."
     d, se = w["keep_minus_pull"], w["se"]
-    verdict = (f"keep {d * 100:+.1f} ± {se * 100:.1f}pp" if d >= 0 else f"pull {(-d) * 100:+.1f} ± {se * 100:.1f}pp")
-    return f"Why not pull him? {forfeit}; {alt_txt}. {verdict}."
+    return (f"Why not pull him? {forfeit} and nobody can replace him in time; if you bench him with no one to "
+            f"replace him, you lose {d * 100:.1f} ± {se * 100:.1f}pp.")
 
 
 def clock(g, today):

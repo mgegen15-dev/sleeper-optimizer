@@ -25,7 +25,12 @@ def test_why_not_pull_for_each_open_starter():
                                                        replacement=dict(name="Derik Queen", tip="5:00 PM", e=25.0)),
                               fa=dict(name="Charles Bassey", tip="7:30 PM", keep_minus=0.03, se=0.002))
     assert txt.startswith("Why not pull him? pulling Pritchard throws away his 18.0 (live)")
-    assert "Derik Queen (5:00 PM) projecting ~25" in txt and "Charles Bassey (7:30 PM)" in txt and "keep +5.0 ± 0.2pp" in txt
+    # one number only: vs the closest alternative (Bassey: keep +3.0) - not Queen's +5.0
+    assert "the best alternative is picking up Charles Bassey (7:30 PM)" in txt and "+3.0 ± 0.2pp" in txt
+    assert txt.count("pp") == 1
+    nobody = M.why_not_pull_text("Payton Pritchard", dict(current=24.5, in_progress=True, keep_minus_pull=0.33, se=0.002,
+                                                          replacement=None))
+    assert "if you bench him with no one to replace him, you lose 33.0" in nobody
 
 
 def test_live_game_draws_start_from_current_points():
