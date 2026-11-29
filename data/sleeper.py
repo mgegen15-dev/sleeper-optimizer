@@ -89,12 +89,14 @@ class SleeperClient:
         if not seen:
             return self.matchups(lid, week)
         best, cnt = collections.Counter(seen).most_common(1)[0]
+        if cnt * 2 <= len(seen):
+            self.__dict__.setdefault("unstable_weeks", set()).add(int(week))
         if cnt * 2 > len(seen):
             data = json.loads(best)
             stable.write_text(json.dumps(data), encoding="utf-8")
             if cnt < len(seen):
                 self.failures.append(f"matchups week {week}: {len(set(seen))} versions in {len(seen)} requests; used the majority ({cnt}/{len(seen)})")
-        elif getattr(self, "live_games", False):
+        elif getattr(self, "live_games", False) and week == getattr(self, "current_week", week):
             data = json.loads(seen[-1])
             self.failures.append(f"matchups week {week}: {len(set(seen))} versions in {len(seen)} requests while games are live; used the newest")
         elif stable.exists():

@@ -44,6 +44,10 @@ model:
     Sus: 0.6
     IR: 0.3
     NA: 0.3
+  # injury tags fade: the table above applies to NEXT week; after that a player's availability moves
+  # back toward healthy by this share per week (an "Out" tag today rarely means out for 12 weeks).
+  # Players who have been missing for weeks (long-term absences) keep a low rate via the recent-games check.
+  ros_recovery_per_week: 0.35
 
 sims:
   seed: 20261127

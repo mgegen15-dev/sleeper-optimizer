@@ -38,3 +38,17 @@ def test_ambiguous_record_change_is_not_scored():
     snap.rosters[0]["settings"] = {"wins": 5, "losses": 2, "ties": 0}
     cal.settle(snap, CFG, state)
     assert state["calib"]["weeks"]["6"]["outcome"] is None and cal.scores(state)["weeks"] == 0
+
+
+def test_injury_tags_fade_in_later_weeks():
+    import yaml
+    from model.distributions import ModelBook
+    from optimize.season import _recovered
+    snap = make_snap()
+    cfg = yaml.safe_load(open("config.yaml", encoding="utf-8"))
+    snap.players["1380"]["injury_status"] = "Out"
+    book = ModelBook(snap.logs, snap.players, snap.proj, cfg, ros=True)
+    p0 = book.get("1380").p_play
+    assert _recovered(book, snap, ["1380"], snap.week + 1).get("1380").p_play == p0     # next week: full tag
+    p3 = _recovered(book, snap, ["1380"], snap.week + 4).get("1380").p_play
+    assert p0 < p3 < cfg["model"]["ros_play_prob"]["healthy"]

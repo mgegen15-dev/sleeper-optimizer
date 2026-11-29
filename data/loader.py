@@ -130,6 +130,7 @@ def load(cfg: dict, now: datetime | None = None, offline: bool = False, extra_pr
     rosters, users = c.rosters(lid), c.users(lid)
     sched0 = c.schedule(season) or []
     c.live_games = any(g.get("status") == "in_game" for g in sched0)
+    c.current_week = W               # "newest copy while live" applies only to the week being played
     matchups = {w: (c.matchups_consensus(lid, w) if (W - 1 <= w <= W and not offline) else c.matchups(lid, w, current=False))
                 for w in range(1, last_reg + 1)}
     players = c.players() or {}
@@ -183,6 +184,7 @@ def load(cfg: dict, now: datetime | None = None, offline: bool = False, extra_pr
     snap = Snapshot(now, season, W, league, rosters, users, matchups, players, logs, proj, dict(team_games), tx,
                     c.failures, c.fetched, stat_dates)
     snap.offline = offline
+    snap.unstable_weeks = set(getattr(c, "unstable_weeks", set()))
     from optimize.waivers import calibrate_rival_interest
     snap.rival_interest = calibrate_rival_interest(season_tx, max(1, len(rosters or []) - 1),
                                                    cfg.get("waivers", {}).get("rival_interest", 0.15))

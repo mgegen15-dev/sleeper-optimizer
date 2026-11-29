@@ -21,7 +21,10 @@ def history(snap):
     """Completed weeks: (wins, ties, pf) per team, plus pooled residual SD of weekly scores."""
     rec = {r["roster_id"]: [0.0, 0.0] for r in snap.rosters}     # wins, pf
     scores = {r["roster_id"]: [] for r in snap.rosters}
+    unstable = getattr(snap, "unstable_weeks", set()) or set()
     for w in range(1, snap.week):
+        if w in unstable:            # feed gave no majority version for this week: don't let it set the score spread
+            continue
         ms = snap.matchups.get(w) or []
         by = {}
         for m in ms:
@@ -50,10 +53,37 @@ def history(snap):
     return rec, sd
 
 
+def _recovered(book, snap, pool, week):
+    """Book copy whose injured players' P(play) has partly recovered by `week` (see config ros_recovery_per_week).
+    Players who haven't played in the last 3 weeks (long-term absences) don't recover."""
+    import copy as _copy
+    k = week - snap.week - 1                       # 0 for next week
+    rate = book.cfg["model"].get("ros_recovery_per_week", 0.0)
+    if k <= 0 or rate <= 0:
+        return book
+    healthy = book.cfg["model"]["ros_play_prob"]["healthy"]
+    from datetime import timedelta
+    cutoff = (snap.now - timedelta(days=21)).date().isoformat()
+    b2 = _copy.copy(book)
+    b2._cache = dict(book._cache)
+    for p in pool:
+        m = book.get(p)
+        if m.p_play >= healthy:
+            continue
+        recent = any(g.date >= cutoff for g in book.logs.get(p, []))
+        if not recent:
+            continue
+        frac = 1 - (1 - rate) ** k
+        from dataclasses import replace as _r
+        b2._cache[p] = _r(m, p_play=m.p_play + (healthy - m.p_play) * frac)
+    return b2
+
+
 def team_week_mu(book: ModelBook, snap, roster, week: int) -> float:
     """Expected points for a full future week with this roster (no locks yet)."""
     slot_names = [s for s in snap.league["roster_positions"] if s != "BN"]
     pool = [str(p) for p in roster]
+    book = _recovered(book, snap, pool, week)
     games = {p: snap.week_games(snap.players.get(p, {}).get("team"), week) if snap.players.get(p, {}).get("team") else []
              for p in pool}
     pos = {p: snap.players.get(p, {}).get("fantasy_positions") for p in pool}
