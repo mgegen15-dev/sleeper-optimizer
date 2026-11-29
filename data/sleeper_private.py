@@ -90,3 +90,34 @@ def fetch_locks(league_id: str, week: int, root: Path, cache_dir: Path, failures
     except Exception as e:
         failures.append(f"Sleeper GraphQL lock query failed ({type(e).__name__}); locks inferred from scores")
         return None
+
+
+LP_QUERY = """query league_players { league_players(league_id: "%s"){ league_id metadata player_id settings } }"""
+
+
+def parse_waiver_clears(resp: dict) -> dict:
+    """league_players -> {player_id: waiver_clears_at (epoch s)} for players with a stored waiver window."""
+    rows = ((resp or {}).get("data") or {}).get("league_players")
+    if rows is None:
+        raise ValueError("no league_players in response")
+    return {str(r["player_id"]): float((r.get("settings") or {})["waiver_clears_at"])
+            for r in rows if (r.get("settings") or {}).get("waiver_clears_at")}
+
+
+def fetch_waiver_clears(league_id: str, root: Path, failures: list, timeout: float = 20):
+    """Read-only: Sleeper's per-player waiver windows (set when a player is dropped)."""
+    tok = load_token(root)
+    if not tok:
+        return None
+    try:
+        r = requests.post(URL, timeout=timeout,
+                          json={"operationName": "league_players", "query": LP_QUERY % league_id, "variables": {}},
+                          headers={"authorization": tok, "X-Sleeper-GraphQL-Op": "league_players",
+                                   "Content-Type": "application/json", "User-Agent": "fantasy-optimizer/0.3"})
+        if r.status_code != 200 or r.json().get("errors"):
+            failures.append(f"Sleeper league_players query failed (HTTP {r.status_code}); waiver windows estimated")
+            return None
+        return parse_waiver_clears(r.json())
+    except Exception as e:
+        failures.append(f"Sleeper league_players query failed ({type(e).__name__}); waiver windows estimated")
+        return None

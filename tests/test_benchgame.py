@@ -85,3 +85,20 @@ def test_recent_drop_puts_player_on_waivers():
     snap.transactions = [{"drops": {"2065": 10}, "created": t("2026-11-26", 12).timestamp() * 1000}]
     ws = waiver_status(snap, "2065", {})
     assert not ws["instant"] and str(ws["clears"]) == "2026-11-28"
+
+
+def test_sleeper_waiver_window_is_authoritative():
+    from data.sleeper_private import parse_waiver_clears
+    from optimize.waivers import waiver_status
+    from tests.test_locks import make_snap, t
+    resp = {"data": {"league_players": [
+        {"player_id": "2091", "settings": {"waiver_clears_at": t("2026-11-29", 0).timestamp()}},      # dropped: window open
+        {"player_id": "2065", "settings": {"waiver_clears_at": t("2026-11-14", 11).timestamp()}},     # old window, expired
+        {"player_id": "1380", "settings": {"last_added": 1}}]}}
+    snap = make_snap(now=t("2026-11-27", 17))
+    snap.waiver_clears = parse_waiver_clears(resp)
+    assert set(snap.waiver_clears) == {"2091", "2065"}
+    ws = waiver_status(snap, "2091", {})
+    assert not ws["instant"] and str(ws["clears"]) == "2026-11-29"
+    ws2 = waiver_status(snap, "2065", {})                 # Kenrich-like: expired window, game not started -> instant until tip
+    assert ws2["instant"] and ws2["until"].hour == 20

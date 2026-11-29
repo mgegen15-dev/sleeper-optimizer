@@ -33,7 +33,11 @@ def waiver_status(snap, pid, cfg) -> dict:
     Returns {"instant": bool, "until": datetime|None (instant-add deadline), "clears": date|None}."""
     from datetime import datetime as _dt
     clear = int(snap.league["settings"].get("waiver_clear_days", 2))
-    for t in snap.transactions or []:
+    # 1) Sleeper's own stored window (set when a player is dropped): authoritative when we can read it
+    wc = (getattr(snap, "waiver_clears", None) or {}).get(pid)
+    if wc and wc > snap.now.timestamp():
+        return {"instant": False, "until": None, "clears": _dt.fromtimestamp(wc, snap.now.tzinfo).date()}
+    for t in ([] if getattr(snap, "waiver_clears", None) is not None else (snap.transactions or [])):
         created = t.get("created") or 0
         if (t.get("drops") or {}).get(pid) is not None and created >= (snap.now - timedelta(days=clear)).timestamp() * 1000:
             when = _dt.fromtimestamp(created / 1000, snap.now.tzinfo)
@@ -41,6 +45,8 @@ def waiver_status(snap, pid, cfg) -> dict:
     team = snap.players.get(pid, {}).get("team")
     today = snap.now.date().isoformat()
     todays = [g for g in snap.week_games(team) if g.date == today] if team else []
+    # 2) waiver_after_game_start: once his game today tips he's on waivers until the next daily waiver run
+    #    (Sleeper's app: next processing day at daily_waivers_hour + 5 min; this league processes every day at 0:00)
     if snap.league["settings"].get("waiver_after_game_start") and any(g.started for g in todays):
         return {"instant": False, "until": None, "clears": snap.now.date() + timedelta(days=1)}
     nxt = next((g for g in todays if not g.started and g.tip), None)

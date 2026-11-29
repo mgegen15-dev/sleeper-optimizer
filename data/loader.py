@@ -187,4 +187,5 @@ def load(cfg: dict, now: datetime | None = None, offline: bool = False, extra_pr
             snap.api_locks = sp.parse_legs(json.loads(f.read_text(encoding="utf-8"))) if f.exists() else None
         else:
             snap.api_locks = sp.fetch_locks(lid, W, Path(__file__).resolve().parent.parent, Path(cfg["cache_dir"]), c.failures)
+            snap.waiver_clears = sp.fetch_waiver_clears(lid, Path(__file__).resolve().parent.parent, c.failures)
     return snap
