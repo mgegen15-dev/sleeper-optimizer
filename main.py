@@ -627,7 +627,7 @@ def decide_auto(snap, cfg, state):
     my_tips = [g.tip for g in games_today if g.team in mine_opp_teams and not g.started]
     send, label, _ = sch.pregame_decision(snap.now, tips, my_tips, today in state.get("pregame_sent", []),
                                           sc["pregame_lead_min"], sc["cron_interval_min"], sc["fallback_first_tip"],
-                                          have_games=bool(games_today))
+                                          have_games=bool(games_today), send_time=sc.get("pregame_send_time"))
     if send:
         return "pregame", [], label
     # pickup / claim deadlines from the last analysed run: alert >= 45 min before, once each

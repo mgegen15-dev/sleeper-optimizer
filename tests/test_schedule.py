@@ -65,3 +65,19 @@ def test_lock_window_reminders():
     # after sending, one reminder covers every call tipping within 2 h (batching), not tomorrow's
     assert sch.keys_to_mark(now, calls, 120) == ["1846:g2"]
     assert sorted(sch.keys_to_mark(now, calls, 180)) == ["1054:g1", "1846:g2"]
+
+
+def test_fixed_5pm_send_with_early_tip_fallback():
+    late = [t("2026-12-01T18:30"), t("2026-12-01T21:00")]
+    assert sch.pregame_decision(t("2026-12-01T16:59"), late, late, False, 60, send_time="17:00")[0] is False
+    send, label, at = sch.pregame_decision(t("2026-12-01T17:00"), late, late, False, 60, send_time="17:00")
+    assert send and label == "on-time" and at == t("2026-12-01T17:00")
+    # first tip at 6:00 PM -> 5:00 PM is exactly 60 min before
+    six = [t("2026-12-01T18:00")]
+    assert sch.pregame_decision(t("2026-12-01T17:00"), six, six, False, 60, send_time="17:00")[2] == t("2026-12-01T17:00")
+    # early slate (2:30 PM first tip) -> 1:30 PM
+    early = [t("2026-11-29T14:30")]
+    send, _, at = sch.pregame_decision(t("2026-11-29T13:30"), early, early, False, 60, send_time="17:00")
+    assert send and at == t("2026-11-29T13:30")
+    # DST: 17:00 CT on both sides of the change
+    assert sch.pregame_decision(t("2027-03-15T17:00"), [t("2027-03-15T19:00")], [], False, 60, send_time="17:00")[2].utcoffset() == timedelta(hours=-5)

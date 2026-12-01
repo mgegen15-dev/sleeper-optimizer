@@ -43,8 +43,8 @@ python -m pytest -q
 6. Go to Actions → sleeper-alerts → Run workflow, set mode `pregame`, and run it once to test.
 
 The cron runs every 15 min in UTC. Public-repo Actions minutes are free. `main.py --mode auto` does the timing itself in America/Chicago, so daylight-saving changes are handled:
-- **Pregame:** worked out per day from that day's first tip across the whole NBA slate (Central time).
-  - It goes out 90 min before that tip (`schedule.pregame_lead_min`).
+- **Pregame:** sent every day at 5:00 PM Central (`schedule.pregame_send_time`).
+  - If the day's first tip (across the whole NBA slate) is before 6:00 PM, it goes out 60 min before that tip instead (`schedule.pregame_lead_min`).
   - **catch-up:** if the cron runs late, any run before the first tip sends it.
   - **late:** if the first tip has passed but some of your or your opponent's players haven't tipped, it still goes out, labelled "late".
   - If tip times are unknown, a 12:00 CT first tip is assumed.

@@ -28,7 +28,8 @@ def first_tip(tips, day, tz, fallback: str | None):
 
 
 def pregame_decision(now: datetime, all_tips_today, my_tips_today, sent_today: bool, lead_min: int,
-                     cron_interval_min: int = 15, fallback_first_tip: str | None = "12:00", have_games: bool = True):
+                     cron_interval_min: int = 15, fallback_first_tip: str | None = "12:00", have_games: bool = True,
+                     send_time: str | None = None):
     """-> (send: bool, label: str | None, send_at: datetime | None)"""
     if sent_today or not have_games:
         return False, None, None
@@ -36,6 +37,11 @@ def pregame_decision(now: datetime, all_tips_today, my_tips_today, sent_today: b
     if ft is None:
         return False, None, None
     send_at = ft - timedelta(minutes=lead_min)
+    if send_time:
+        # fixed daily send time (e.g. 17:00 CT), but never later than lead_min before an early first tip
+        hh, mm = (int(x) for x in send_time.split(":"))
+        fixed = datetime.combine(now.date(), time(hh, mm), tzinfo=now.tzinfo)
+        send_at = min(fixed, ft - timedelta(minutes=lead_min))
     if now < send_at:
         return False, None, send_at
     if now < ft:

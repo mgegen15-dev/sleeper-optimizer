@@ -57,7 +57,8 @@ sims:
   n_season_screen: 3000
 
 schedule:
-  pregame_lead_min: 90         # pregame goes out 90 min before the day's FIRST tip (whole slate, CT)
+  pregame_send_time: "17:00"   # pregame goes out at 5:00 PM Central every day ...
+  pregame_lead_min: 60         # ... or this long before the day's FIRST tip if that is earlier (early slates)
   cron_interval_min: 15        # matches the workflow cron; later than this counts as "catch-up"
   fallback_first_tip: "12:00"  # if tip times are unknown (ESPN down) but games exist, assume this
   lock_window_min: 45          # remind about an open lock call whose next game tips within 45 min
