@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "pregame | postgame | auto"
+        description: "cron (= a normal scheduled run: external trigger) | auto | pregame | postgame"
         default: "auto"
       locked:
         description: "players you've locked, comma-separated (e.g. giannis, jerome)"
@@ -20,6 +20,8 @@ on:
 permissions:
   contents: read
 
+# One run at a time across GitHub's schedule and the external cron trigger: a second trigger waits for the
+# first to finish (and then restores its saved state), so the same email can't be sent twice.
 concurrency:
   group: sleeper-alerts
   cancel-in-progress: false
@@ -60,9 +62,14 @@ jobs:
           SLEEPER_TOKEN: ${{ secrets.SLEEPER_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           LOCKED_INPUT: ${{ github.event.inputs.locked }}
-          MODE: ${{ github.event.inputs.mode || 'auto' }}
-          TEST_FLAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.test != 'false' && '--test' || '' }}
-        run: mkdir -p state && python main.py --quiet --mode "$MODE" $TEST_FLAG
+          MODE_IN: ${{ github.event.inputs.mode || 'auto' }}
+          # mode=cron (the external every-15-min trigger) behaves exactly like a scheduled run: auto timing,
+          # dedupe via saved state, real sends, never [TEST]. Other manual runs are test sends unless test=false.
+          TEST_FLAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.mode != 'cron' && github.event.inputs.test != 'false' && '--test' || '' }}
+        run: |
+          mkdir -p state
+          MODE="$MODE_IN"; [ "$MODE" = "cron" ] && MODE=auto
+          python main.py --quiet --mode "$MODE" $TEST_FLAG
       - name: Save state
         if: always()
         uses: actions/cache/save@v4
