@@ -55,11 +55,15 @@ class SlotState:
     note: str = ""
 
 
-def infer_slots(snap, rid: int, week: int | None = None, reported: dict | None = None) -> list[SlotState]:
+def infer_slots(snap, rid: int, week: int | None = None, reported: dict | None = None,
+                my_rid: int | None = None) -> list[SlotState]:
     """Infer each starting slot's lock state from matchup data (the API has no lock field).
     Rule: starters_points equals an earlier game's FP although a later game of his team is final
-    -> that earlier game was locked. Equal to the latest game with a future game pending -> open call."""
+    -> that earlier game was locked, unless he was benched at every such later game's tip (bench games
+    don't count, so the earlier score is still counting, unlocked). Equal to the latest game with a
+    future game pending -> open call."""
     W = week or snap.week
+    mine = rid == obs_owner(snap, my_rid)     # lineup_obs only records OUR starters: other rosters can't use it
     m = snap.matchup(rid, W)
     slots = [s for s in snap.league["roster_positions"] if s != "BN"]
     out = []
@@ -85,6 +89,12 @@ def infer_slots(snap, rid: int, week: int | None = None, reported: dict | None =
             posted = [g for g in later if (team, g.date) in snap.stat_dates]
             if later and len(posted) < len(later):
                 st.pending, st.x, st.note = True, sp, "stats pending"
+            elif later and mine and all(benched_at_tip(snap, pid, g) for g in later):
+                # benched at every later tip: those games didn't count, so the earlier one still does (not
+                # locked); benched after its tip, it can no longer be locked either
+                st.x, st.lockable = sp, False
+                st.open_decision = not st.done and st.in_progress is None
+                st.note = f"counting {match.date}, not lockable (benched for {', '.join(g.date for g in later)})"
             elif later:
                 st.locked, st.x, st.note, st.lock_source = True, sp, f"locked {match.date}", "inferred"
             else:
@@ -95,20 +105,21 @@ def infer_slots(snap, rid: int, week: int | None = None, reported: dict | None =
             st.note = "game in progress"
         api = (getattr(snap, "api_locks", None) or {}).get(rid) if getattr(snap, "api_locks", None) is not None and W == snap.week else None
         if api is not None:
-            apply_api(snap, st, api.get(pid), tg, logs, sp)
+            apply_api(snap, st, api.get(pid), tg, logs, sp, mine)
             if reported and pid in reported and not st.locked:
                 st.conflict = f"{snap.pname(pid)}: you reported a lock but Sleeper shows none; using Sleeper."
         elif reported and pid in reported:
             apply_reported(snap, st, reported[pid], sp)
-        # a counting score is real only if that game was played while he was a STARTER (bench games never count)
-        if st.x is not None and not st.locked and match is not None and W == snap.week:
+        # a counting score is real only if that game was played while he was a STARTER (bench games never count).
+        # Only positive evidence drops it: starters_points is Sleeper's own number, so "can't tell" trusts it.
+        if st.x is not None and not st.locked and match is not None and W == snap.week and mine:
             g0 = next((g for g in tg if g.date == match.date), None)
             started_in = played_as_starter(snap, pid, g0)
-            if started_in is not True:
-                # bench game, or we can't show he was starting at that tip: treat as NOT counting (conservative)
+            if started_in is False:
                 st.x, st.open_decision, st.lockable = None, False, False
-                st.note = (f"{match.date} game was played on the bench (doesn't count)" if started_in is False else
-                           f"{match.date} game: no record he was starting at tip, so it isn't counted")
+                st.note = f"{match.date} game was played on the bench (doesn't count)"
+            elif started_in is None:
+                st.note += f"; no lineup record at {match.date} tip, assumed counted"
         inel = (getattr(snap, "ineligible", None) or {}).get(pid)
         if inel and not st.locked and st.x is not None and match is not None:
             gid = next((str(g.game_id) for g in tg if g.date == match.date), None)
@@ -122,6 +133,21 @@ def infer_slots(snap, rid: int, week: int | None = None, reported: dict | None =
             if pid not in starters:
                 out[0].conflict += f" {snap.pname(pid)} reported locked but is not in a starting slot (ignored)."
     return out
+
+
+def obs_owner(snap, my_rid=None):
+    """Roster whose starters snap.lineup_obs records (always ours). Explicit my_rid / snap.my_rid first; else the
+    one roster holding the most observed starters (rosters are disjoint, so a dropped player can't flip it);
+    None if there are no observations or it's a tie: then no roster gets the observation-based checks."""
+    rid = my_rid if my_rid is not None else getattr(snap, "my_rid", None)
+    if rid is not None:
+        return rid
+    seen = set().union(*(s for _, s in getattr(snap, "lineup_obs", None) or []))
+    hits = sorted(((len(seen & set(map(str, r.get("players") or []))), r["roster_id"])
+                   for r in snap.rosters or []), reverse=True)
+    if not hits or hits[0][0] == 0 or (len(hits) > 1 and hits[1][0] == hits[0][0]):
+        return None
+    return hits[0][1]
 
 
 def played_as_starter(snap, pid, game):
@@ -146,7 +172,16 @@ def played_as_starter(snap, pid, game):
     return None if all(pid in s for s in after) else False
 
 
-def apply_api(snap, st: SlotState, game_id, tg, logs, api_points: float):
+def benched_at_tip(snap, pid, game) -> bool:
+    """Our last lineup observation before that game's tip has him on the bench. Narrower than
+    played_as_starter() is False: a move to the bench AFTER tip doesn't stop that game counting (it only
+    costs lock eligibility), so it is no evidence against a lock of an earlier game."""
+    obs = getattr(snap, "lineup_obs", None) or []
+    before = [s for t, s in obs if game.tip is not None and t <= game.tip]
+    return bool(before) and pid not in before[-1]
+
+
+def apply_api(snap, st: SlotState, game_id, tg, logs, api_points: float, mine: bool = False):
     """Sleeper's own lock map is authoritative: present -> locked to that game; absent -> unlocked."""
     if game_id:
         g = next((x for x in tg if str(x.game_id) == str(game_id)), None)
@@ -160,6 +195,13 @@ def apply_api(snap, st: SlotState, game_id, tg, logs, api_points: float):
         st.lock_source = ""
         st.open_decision = st.x is not None and not st.done and st.in_progress is None
         st.note = "not locked (Sleeper)"
+        # still counting an earlier game after a later final one: a bench game in between explains it, and then
+        # the earlier game is no longer lockable. Only our lineup observations can show that (else: feed lag?)
+        g0 = next((g for g in reversed(logs) if st.x is not None and abs(g.fp - st.x) < 0.01), None)
+        later = [g for g in tg if g0 is not None and g.final and g.date > g0.date]
+        if mine and any(benched_at_tip(snap, st.pid, g) for g in later):
+            st.lockable = False
+            st.note = f"not locked (Sleeper); not lockable (benched for a game after {g0.date})"
 
 
 def apply_reported(snap, st: SlotState, rec: dict, api_points: float):

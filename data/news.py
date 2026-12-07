@@ -29,6 +29,13 @@ ESPN2SLP = {"NY": "NYK", "SA": "SAS", "GS": "GSW", "NO": "NOP", "UTAH": "UTA", "
 SUFFIX = re.compile(r"\b(jr|sr|ii|iii|iv|v)\b")
 DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 DATE_RE = re.compile(r"\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|tonight|today|tomorrow)\b", re.I)
+# a day right after these words is the game the note is about ("probable for Saturday's game")
+PREP_RE = re.compile(r"\b(for|on|vs\.?|versus|against)\s+(the\s+)?$", re.I)
+# ...and a day in the same clause after these is a game already played ("missed Sunday's game"): never the target
+# ("left" only right before the day: "Irving (left ankle) is questionable for Friday" is not past tense)
+PAST_RE = re.compile(r"\b(missed|sat|played|exited|(was|were) held out|did not play|didn't play|was out|scored|returned|"
+                     r"suffered|sustained|logged|posted|recorded|finished)\b|\bleft\s+$", re.I)
+CLAUSE_RE = re.compile(r"[,;.:]|\bbut\b|\band\b|\bafter\b", re.I)
 
 
 def name_key(s: str) -> str:
@@ -59,10 +66,14 @@ class NewsAdj:
 
     def params(self, date: str, p0: float):
         p = p0
-        if self.base_p is not None and (self.until is None or date < self.until):
+        covered = self.base_p is not None and (self.until is None or date < self.until)
+        if covered:
             p = self.base_p
         d = self.per_date.get(date, {})
-        return d.get("p", p), d.get("mult", 1.0)
+        # an Out status (ESPN's while it covers the date, else Sleeper's via p0) beats a keyword in a note:
+        # rules only read words, and "available"-type phrasings are easy to misread
+        out = (self.status or "").lower() == "out" if covered else self.base_p is None and p0 == 0.0
+        return (min(d.get("p", p), p) if out else d.get("p", p)), d.get("mult", 1.0)
 
 
 def parse(feed: dict) -> list[NewsItem]:
@@ -115,10 +126,19 @@ def status_prob(item: NewsItem, table: dict):
 
 
 def target_date(text: str, at: datetime, tz, future_dates: list[str]) -> str | None:
-    """Date the note refers to (weekday / tonight / tomorrow), resolved relative to the note time."""
-    m = DATE_RE.search(text or "")
-    if not m or at is None:
+    """Date the note refers to (weekday / tonight / tomorrow), resolved relative to the note time.
+    Notes often recap a past game first ("missed Sunday's game but is probable for Saturday"): mentions in a
+    past-tense clause are skipped, and one right after for/on/vs/against is preferred over the first."""
+    if at is None:
         return None
+    cands = []
+    for m in DATE_RE.finditer(text or ""):
+        clause = CLAUSE_RE.split(text[:m.start()])[-1]
+        if not PAST_RE.search(clause):
+            cands.append((not PREP_RE.search(clause), m.start(), m))
+    if not cands:
+        return None
+    m = min(cands, key=lambda c: c[:2])[2]
     w = m.group(1).lower()
     base = at.astimezone(tz).date()
     if w in ("tonight", "today"):
