@@ -327,7 +327,8 @@ def analyse(snap, cfg, mode, timings, state=None):
             continue
         team = snap.players.get(pid, {}).get("team")
         gl = [g for g in snap.week_games(team) if not g.started] if team else []
-        steps = [st for sp in me.plan.slots for st in sp.seq if st.pid == pid]
+        steps = sorted((st for sp in me.plan.slots for st in sp.seq if st.pid == pid),   # he may use several slots
+                       key=lambda st: (st.game.date, st.game.tip.isoformat() if getattr(st.game, "tip", None) else ""))
         bar = next((st.threshold for st in steps if st.threshold is not None), None)
         parts = ["Games left: " + (", ".join(f"{_d(g)} ({_gm(book, pid, g)[0].p_play * 100:.0f}%)" for g in gl) or "none")]
         parts.append(f"lock after tonight if >= {bar:.1f}" if bar is not None else "his last game counts if he stays in")
