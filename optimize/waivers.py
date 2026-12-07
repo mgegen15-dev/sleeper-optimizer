@@ -138,7 +138,40 @@ def evaluate(snap, cfg, book, book_ros, me_week, opp_week, season, base_po, toda
                         clears=ws["clears"].strftime("%a") if ws.get("clears") else None,
                         until=ws["until"].strftime("%I:%M %p").lstrip("0") if ws.get("until") else None,
                         add_mu=book.get(c).mu, drop_mu=book.get(drop).mu))
-    out.sort(key=lambda d: -(d["dplayoff"] + d["dpwin"] / 10))
+    for d in out:
+        d["budget_left"] = budget - d["bid"]
+        d["exp_dplayoff"] = d["dplayoff"] * d["p_claim"]
+        d["exp_dpwin"] = d["dpwin"] * d["p_claim"]
+    # rank on what you can expect to get: a claim that may fail counts at p_claim
+    out.sort(key=lambda d: -(d["exp_dplayoff"] + d["exp_dpwin"] / 10))
+    # Combo: best waiver claim (dropping the lowest-value player) + best instant add (dropping the 2nd-lowest).
+    # If the claim fails you still have the instant add, so value = p*both + (1-p)*instant-only.
+    claims = [d for d in out if d["waivers"] and not d.get("ir_stash")]
+    instants = [d for d in out if not d["waivers"] and not d.get("ir_stash")]
+    rest = sorted((p for p in droppable if p != drop), key=lambda p: value_ros.get(p, 0.0))
+    if claims and instants and rest:
+        cl, ins, drop2 = claims[0], instants[0], rest[0]
+
+        def run_roster(roster, avail):
+            inp = team_inputs(snap, rid, roster_override=roster, available_from=avail)
+            tw = solve_team(snap, rid, book, Draws(book, sims["n_week"], sims["seed"], live=getattr(snap, "live_points", None)),
+                            vs=opp_week.totals, inp=inp, passes=1)
+            po, _ = season.run(rosters={rid: roster}, week_totals={rid: tw.totals})
+            return p_win(tw.totals, opp_week.totals) - base_pw, po[rid] - base_po[rid]
+        today_s = snap.now.date().isoformat()
+        ws_c = waiver_status(snap, cl["add"], cfg)
+        both = [p for p in r["players"] if p not in (drop, drop2)] + [cl["add"], ins["add"]]
+        dpw_b, dpo_b = run_roster(both, {cl["add"]: ws_c["clears"].isoformat() if ws_c.get("clears") else today_s,
+                                         ins["add"]: today_s})
+        only = [p for p in r["players"] if p != drop2] + [ins["add"]]
+        dpw_i, dpo_i = run_roster(only, {ins["add"]: today_s})
+        pc = cl["p_claim"]
+        out.append(dict(combo=True, add=f"{cl['add']} (claim) + {ins['add']} (now)", drop=drop, drop2=drop2,
+                        claim=cl["add"], instant=ins["add"], bid=cl["bid"], p_claim=pc, budget_left=budget - cl["bid"],
+                        dpwin=pc * dpw_b + (1 - pc) * dpw_i, dplayoff=pc * dpo_b + (1 - pc) * dpo_i,
+                        exp_dpwin=pc * dpw_b + (1 - pc) * dpw_i, exp_dplayoff=pc * dpo_b + (1 - pc) * dpo_i,
+                        instant_only=(dpw_i, dpo_i), both=(dpw_b, dpo_b), waivers=True, recommend=False,
+                        claim_deadline=cl.get("claim_deadline"), add_mu=None, drop_mu=None))
     return out
 
 

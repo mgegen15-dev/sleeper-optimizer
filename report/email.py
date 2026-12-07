@@ -141,7 +141,13 @@ def text(ctx) -> str:
     if ctx.get("waivers") is not None or ctx.get("trades") is not None or ctx.get("playoff") is not None:
         L += ["", "WAIVERS & TRADES"]
         rec, watch = split_waivers(ctx.get("waivers"))
+        for w in [w for w in (ctx.get("waivers") or []) if w.get("combo")]:
+            L.append(f"  Combo: claim {w['claim']} (drop {w['drop']}, bid ${w['bid']}, ~{w['p_claim'] * 100:.0f}% to win it) + add {w['instant']} now (drop {w['drop2']}): "
+                     f"expected P(win) {_pp(w['exp_dpwin'])}, playoffs {_pp(w['exp_dplayoff'])}")
         for w in rec:
+            if w.get("combo"):
+                continue
+            L.append(f"  [expected after claim risk: playoffs {_pp(w.get('exp_dplayoff', w['dplayoff']))}; FAAB left after bid ${w.get('budget_left', '?')}]")
             avail = (f" (waiver claim: submit by {w['claim_deadline']}, ~{w.get('p_claim', 1) * 100:.0f}% to win it at this bid)"
                      if w.get("waivers") and w.get("claim_deadline") else (" (waivers)" if w["waivers"] else
                      (f" (instant FA until his {w['until']} tip)" if w.get("until") else " (instant FA)")))
