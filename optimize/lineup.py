@@ -44,6 +44,7 @@ class SlotPlan:
     keep: bool = False                # True: keep the option, ignore the sequence
     seq: list = field(default_factory=list)
     fallback: object = None           # (pid, game): who fills the slot if the last player is ruled OUT before tip
+    hold: object = None               # (pid, x): held counting score, locked instead if he's ruled out before tip
     value: float = 0.0
 
 
@@ -54,60 +55,106 @@ class Plan:
     day_assign: dict                  # date -> {slot_index: pid}
 
 
+def _tipkey(g):
+    tip = getattr(g, "tip", None)
+    return (g.date, tip.isoformat() if tip is not None else "")
+
+
+def chain_value(book, steps) -> float | None:
+    """Optimal-stopping value of a slot facing `steps` in order, ignoring couplings with other slots."""
+    V = None
+    for st in reversed(steps):
+        m, fac = game_model(book, st.pid, st.game)
+        V = m.expected(fac) if V is None else float(expected_max(m, V, fac)[0])
+    return V
+
+
 def plan_week(book: ModelBook, slot_names: list, pool: list, games_by_pid: dict, positions: dict,
               frozen: dict | None = None, options: dict | None = None, pinned: dict | None = None,
-              blocked: dict | None = None) -> Plan:
+              blocked: dict | None = None, holds: dict | None = None, current: dict | None = None) -> Plan:
     """pool: pids available to start. games_by_pid: pid -> remaining Games (chronological).
-    frozen: slot -> locked value. options: slot -> (pid, x). pinned: (pid, date) -> slot (game in progress)."""
+    frozen: slot -> locked value. options: slot -> (pid, x). pinned: (pid, date) -> slot (game in progress, or
+    a held player's next game). holds: slot -> (pid, x): a lockable counting score held through his next game;
+    if he's ruled out before that tip, x is locked instead. current: pid -> slot he sits in now (tie-break only).
+
+    A player may stream through DIFFERENT slots on different days (slot 1 tonight, slot 2 on Thursday). If he
+    plays tonight in slot s while his later games sit in other slots, locking him tonight costs those slots
+    delta_p = sum_t (C_t - C_t without him), so his lock bar tonight is C_s + delta_p. A game that adds nothing
+    in expectation but costs nothing (a free shot into a slot nobody else uses that day) is still scheduled:
+    it is a free option and the plan's EV and the simulation must see it."""
     frozen, options, pinned, blocked = frozen or {}, options or {}, pinned or {}, blocked or {}
+    holds, current = holds or {}, current or {}
     # blocked: slot -> date. The slot's occupant is being held (his counting score stays alive until his
     # next game), so no one else can play in that slot before that date without forfeiting it.
     S = len(slot_names)
     C = [None] * S
     seqs = [[] for _ in range(S)]
     opt = [options[s][1] if s in options else None for s in range(S)]
+    later_in = {}                     # pid -> set of slots where he has later steps
 
     def f(s, v):
         base = opt[s] if opt[s] is not None else 0.0
         return base if v is None else max(base, v)
 
+    def delta(pid, s):
+        d_ = 0.0
+        for t in later_in.get(pid, ()):
+            if t == s or C[t] is None:
+                continue
+            rest = chain_value(book, [st for st in seqs[t] if st.pid != pid])
+            d_ += max(0.0, f(t, C[t]) - f(t, rest))
+        return d_
+
     days = sorted({g.date for pid in pool for g in games_by_pid.get(pid, [])}, reverse=True)
     day_assign = {}
-    slot_of = {pid: sl for (pid, _d), sl in pinned.items()}   # a player streams through ONE slot all week; pins fix it
+    EPS_FREE, EPS_STAY = 1e-6, 1e-7
     for d in days:
         P = [(pid, g) for pid in pool for g in games_by_pid.get(pid, []) if g.date == d]
         if not P:
             continue
         G = np.full((len(P), S), NEG)
         newv = np.zeros((len(P), S))
+        thr = np.full((len(P), S), np.nan)
         for i, (pid, g) in enumerate(P):
             m, fac = game_model(book, pid, g)
             pin = pinned.get((pid, d))
-            cvals = np.array([C[s] if C[s] is not None else np.nan for s in range(S)])
-            em = expected_max(m, np.nan_to_num(cvals, nan=0.0), fac)
-            ex = m.expected(fac)
             for s in range(S):
                 if s in frozen or not eligible(slot_names[s], positions.get(pid)):
                     continue
                 if pin is not None and pin != s:
                     continue
-                if pid in slot_of and slot_of[pid] != s:
+                if pin is None and s in blocked and d < blocked[s]:
                     continue
-                if s in blocked and d < blocked[s]:
+                if pin is None and s in blocked and d == blocked[s] and holds.get(s, (None,))[0] != pid:
                     continue
-                nv = ex if C[s] is None else float(em[s])
-                newv[i, s] = nv
-                G[i, s] = f(s, nv) - f(s, C[s]) + (1e6 if pin == s else 0.0)
+                dl = delta(pid, s)
+                bar = (C[s] or 0.0) + dl
+                if C[s] is None and dl <= 1e-12:
+                    nv, th = m.expected(fac), np.nan            # last game in this slot: forced
+                else:
+                    nv, th = float(expected_max(m, bar, fac)[0]) - dl, bar
+                h = holds.get(s)
+                if h is not None and h[0] == pid and pin == s:
+                    # ruled out before tip -> lock his x instead (nothing forfeited)
+                    nv += (1 - m.p_play) * (max(h[1], bar) - max(0.0, bar))
+                newv[i, s], thr[i, s] = nv, th
+                gain = f(s, nv) - f(s, C[s])
+                if opt[s] is None and gain > -1e-9:
+                    gain = max(gain, 0.0) + EPS_FREE * (1 + m.expected(fac) / 100)   # free shot: costs nothing
+                if current.get(pid) == s:
+                    gain += EPS_STAY
+                G[i, s] = gain + (1e6 if pin == s else 0.0)
         rows, cols = linear_sum_assignment(G, maximize=True)
         day_assign[d] = {}
         for i, s in zip(rows, cols):
             if G[i, s] <= 1e-9:
                 continue
             pid, g = P[i]
-            seqs[s].insert(0, Step(pid, g, C[s]))
+            th = thr[i, s]
+            seqs[s].insert(0, Step(pid, g, None if np.isnan(th) else float(th)))
             C[s] = newv[i, s]
             day_assign[d][int(s)] = pid
-            slot_of[pid] = int(s)
+            later_in.setdefault(pid, set()).add(int(s))
     out, ev = [], 0.0
     for s in range(S):
         sp = SlotPlan(s, slot_names[s])
@@ -117,6 +164,7 @@ def plan_week(book: ModelBook, slot_names: list, pool: list, games_by_pid: dict,
             if s in options:
                 sp.option_pid, sp.option = options[s]
             sp.seq = seqs[s]
+            sp.hold = holds.get(s)
             seq_v = C[s]
             sp.keep = sp.option is not None and (seq_v is None or sp.option >= seq_v)
             sp.value = f(s, seq_v)
@@ -127,11 +175,13 @@ def plan_week(book: ModelBook, slot_names: list, pool: list, games_by_pid: dict,
         ev += sp.value
         out.append(sp)
     # "wait for news": if the last player in a slot is questionable, his status is known before tip; if he is
-    # ruled out (DNP = 0, nothing forfeited) the slot can take an unused player whose game is later
-    used_after = {}
+    # ruled out (DNP = 0, nothing forfeited) the slot can take an unused player whose game is later.
+    # Each (player, game) backs up at most one slot.
+    used_on = {}
     for d, a in day_assign.items():
         for s_, p_ in a.items():
-            used_after.setdefault(p_, set()).add(d)
+            used_on.setdefault(p_, set()).add(d)
+    claimed = set()
     for sp in out:
         if not sp.seq or sp.frozen is not None or sp.keep:
             continue
@@ -145,11 +195,13 @@ def plan_week(book: ModelBook, slot_names: list, pool: list, games_by_pid: dict,
                 continue
             for g in games_by_pid.get(pid, []):
                 later = g.date > last.game.date or (g.date == last.game.date and g.tip and last.game.tip and g.tip >= last.game.tip)
-                if not later or (pid in used_after and g.date in used_after[pid]):
+                if not later or g.date in used_on.get(pid, ()) or (pid, g.date) in claimed:
                     continue
                 mm, ff = game_model(book, pid, g)
                 v = mm.expected(ff)
                 if v > best_v:
                     best, best_v = (pid, g), v
         sp.fallback = best
+        if best:
+            claimed.add((best[0], best[1].date))
     return Plan(out, ev, day_assign)

@@ -23,7 +23,7 @@ class Draws:
         self.live = live
         self._c = {}
 
-    def get(self, pid: str, game) -> np.ndarray:
+    def _draw(self, pid: str, game):
         key = (pid, game.date)
         if key not in self._c:
             m, fac = game_model(self.book, pid, game)
@@ -34,35 +34,71 @@ class Draws:
             live = (self.live or {}).get(pid)
             rem = getattr(game, "remaining", None)
             if getattr(game, "started", False) and not getattr(game, "final", False) and live is not None and rem is not None:
-                # game in progress: what he has + a pro-rated share of a normal game for the time left
-                self._c[key] = live + rem * full
+                # game in progress: what he has + a pro-rated share of a normal game for the time left. Points on
+                # the board prove he's playing; with none yet, he may still be inactive (DNP draw applies).
+                playing = playing | (live != 0)
+                self._c[key] = (np.where(playing, live + rem * full, live), playing)
             else:
-                self._c[key] = np.where(playing, full, 0.0)
+                self._c[key] = (np.where(playing, full, 0.0), playing)
         return self._c[key]
+
+    def get(self, pid: str, game) -> np.ndarray:
+        return self._draw(pid, game)[0]
+
+    def played(self, pid: str, game) -> np.ndarray:
+        """True where he plays (False = ruled out / DNP, known before tip)."""
+        return self._draw(pid, game)[1]
 
 
 def simulate_plan(plan: Plan, draws: Draws) -> np.ndarray:
-    """Final team total per simulation, following the plan's threshold (lock) policy."""
-    tot = np.zeros(draws.n)
+    """Final team total per simulation, following the plan's threshold (lock) policy.
+    All slots are walked together in tip order, because one player can appear in several slots on different
+    days: once he's locked (or ends the week) in one slot, his later steps elsewhere are skipped on that path.
+    A slot's fallback player (used when the last player is ruled out before tip) backs up one slot per path."""
+    n = draws.n
+    tot = np.zeros(n)
+    events = []
     for sp in plan.slots:
         if sp.frozen is not None:
             tot += sp.frozen
         elif sp.keep:
             tot += sp.option
         elif sp.seq:
-            val = np.zeros(draws.n)
-            done = np.zeros(draws.n, bool)
-            for st in sp.seq:
-                x = draws.get(st.pid, st.game)
-                if st.threshold is None and sp.fallback is not None and st is sp.seq[-1]:
-                    fb = draws.get(*sp.fallback)
-                    x = np.where(x > 0, x, fb)        # ruled out before tip -> swap in the fallback, no forfeit
-                take = ~done if st.threshold is None else (~done & (x >= st.threshold))
-                val[take] = x[take]
-                done |= take
-            tot += val
+            for k, st in enumerate(sp.seq):
+                tip = getattr(st.game, "tip", None)
+                events.append(((st.game.date, tip.isoformat() if tip is not None else ""), sp.index, k, sp, st))
         elif sp.option is not None:
             tot += sp.option
+    events.sort(key=lambda e: (e[0], e[1], e[2]))
+    val, done = {}, {}
+    gone, fb_used = {}, {}
+    no = np.zeros(n, bool)
+    for _, s, k, sp, st in events:
+        if s not in val:
+            val[s], done[s] = np.zeros(n), np.zeros(n, bool)
+        avail = ~done[s] & ~gone.get(st.pid, no)
+        x = draws.get(st.pid, st.game)
+        pl = draws.played(st.pid, st.game)
+        if k == 0 and sp.hold is not None and sp.hold[0] == st.pid:
+            out = avail & ~pl                                   # ruled out before tip: lock the held score
+            val[s][out] = sp.hold[1]
+            done[s] |= out
+            gone[st.pid] = gone.get(st.pid, no) | out
+            avail &= ~out
+        last = k == len(sp.seq) - 1
+        if last and sp.fallback is not None:
+            fpid, fg = sp.fallback
+            key = (fpid, fg.date)
+            use = avail & ~pl & ~fb_used.get(key, no) & ~gone.get(fpid, no)
+            x = np.where(use, draws.get(fpid, fg), x)        # swap in the fallback, no forfeit
+            fb_used[key] = fb_used.get(key, no) | use
+            gone[fpid] = gone.get(fpid, no) | use
+        take = avail if st.threshold is None else (avail & (x >= st.threshold))
+        val[s][take] = x[take]
+        done[s] |= take
+        gone[st.pid] = gone.get(st.pid, no) | (take & ~(last & (sp.fallback is not None) & ~pl))
+    for s in val:
+        tot += val[s]
     return tot
 
 
@@ -143,7 +179,7 @@ def build_plan(book, inp, choices: dict) -> Plan:
     frozen = dict(inp["frozen"])
     pool = list(inp["pool"])
     options = dict(inp["options"])
-    blocked = {}
+    blocked, holds = {}, {}
     pinned = dict(inp["pinned"])
     for s in inp["states"]:
         if s.open_decision and s.pid in inp["roster"]:
@@ -155,7 +191,11 @@ def build_plan(book, inp, choices: dict) -> Plan:
                 blocked[s.index] = s.next_game.date
                 if s.pid in inp["games"] and any(g.date == s.next_game.date for g in inp["games"][s.pid]):
                     pinned.setdefault((s.pid, s.next_game.date), s.index)   # riding = he plays his next game in this slot
-    return plan_week(book, inp["slot_names"], pool, inp["games"], inp["positions"], frozen, options, pinned, blocked)
+                    if s.lockable and s.x is not None:
+                        holds[s.index] = (s.pid, s.x)       # ruled out before that tip -> lock x then
+    current = {s.pid: s.index for s in inp["states"] if s.pid}
+    return plan_week(book, inp["slot_names"], pool, inp["games"], inp["positions"], frozen, options, pinned, blocked,
+                     holds, current)
 
 
 def solve_team(snap, rid, book, draws, vs: np.ndarray | None = None, inp=None, passes: int = 2) -> TeamWeek:
