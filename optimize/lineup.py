@@ -69,6 +69,10 @@ def chain_value(book, steps) -> float | None:
     return V
 
 
+def G_ok(gain):
+    return gain > -1e-9
+
+
 def plan_week(book: ModelBook, slot_names: list, pool: list, games_by_pid: dict, positions: dict,
               frozen: dict | None = None, options: dict | None = None, pinned: dict | None = None,
               blocked: dict | None = None, holds: dict | None = None, current: dict | None = None) -> Plan:
@@ -107,7 +111,12 @@ def plan_week(book: ModelBook, slot_names: list, pool: list, games_by_pid: dict,
 
     days = sorted({g.date for pid in pool for g in games_by_pid.get(pid, [])}, reverse=True)
     day_assign = {}
-    EPS_FREE, EPS_STAY = 1e-6, 1e-7
+    EPS_FREE = 1e-6
+    # Tonight (the first day) only: keeping a player in the seat he's in is worth up to STAY points. Later days are
+    # re-planned on every run anyway, so a cross-slot shuffle tonight that the chains rate a few tenths higher is
+    # mostly an artifact of how the chains were built, and it costs Michael pointless moves.
+    STAY = 0.3
+    first = days[-1] if days else None
     for d in days:
         P = [(pid, g) for pid in pool for g in games_by_pid.get(pid, []) if g.date == d]
         if not P:
@@ -118,6 +127,8 @@ def plan_week(book: ModelBook, slot_names: list, pool: list, games_by_pid: dict,
         for i, (pid, g) in enumerate(P):
             m, fac = game_model(book, pid, g)
             pin = pinned.get((pid, d))
+            if pin is None and m.expected(fac) <= 1e-9:
+                continue                                    # ruled out: no point seating him for that game
             for s in range(S):
                 if s in frozen or not eligible(slot_names[s], positions.get(pid)):
                     continue
@@ -140,9 +151,10 @@ def plan_week(book: ModelBook, slot_names: list, pool: list, games_by_pid: dict,
                 newv[i, s], thr[i, s] = nv, th
                 gain = f(s, nv) - f(s, C[s])
                 if opt[s] is None and gain > -1e-9:
-                    gain = max(gain, 0.0) + EPS_FREE * (1 + m.expected(fac) / 100)   # free shot: costs nothing
-                if current.get(pid) == s:
-                    gain += EPS_STAY
+                    # free shot: costs nothing. Tonight, seating one more player who plays outranks keeping seats.
+                    gain = max(gain, 0.0) + (2 * STAY if d == first else 0.0) + EPS_FREE * (1 + m.expected(fac) / 100)
+                if d == first and current.get(pid) == s and G_ok(gain):
+                    gain += STAY
                 G[i, s] = gain + (1e6 if pin == s else 0.0)
         rows, cols = linear_sum_assignment(G, maximize=True)
         day_assign[d] = {}

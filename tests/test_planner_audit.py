@@ -162,3 +162,31 @@ def test_in_progress_inactive_player_gets_nothing():
     assert d.get("X", g).mean() < 1.0
     d2 = Draws(Book({"X": M("X", 40, 0.0)}), 10000, 5, live={"X": 12.0})   # points on the board: he's playing
     assert d2.get("X", g).min() >= 12.0
+
+
+def test_tonight_players_keep_their_seats():
+    # Nobody new plays tonight beyond the current starters, so tonight needs zero moves.
+    book, games, pos = week()
+    cur = {p: i for i, p in enumerate(NOW)}
+    plan = plan_week(book, SLOTS, list(WEEK), games, pos, current=cur)
+    tonight = plan.day_assign[DAY["Mon"]]
+    for s, p in tonight.items():
+        assert p in cur and SLOTS[cur[p]] == SLOTS[s], f"{p} moved {SLOTS[cur[p]]} -> {SLOTS[s]}"
+
+
+def test_ruled_out_player_is_not_seated_tonight():
+    book, games, pos = week()
+    book.m["PF1"] = M("PF1", 60, 0.0)                 # OUT for all games -> never seated
+    plan = plan_week(book, SLOTS, list(WEEK), games, pos)
+    assert all("PF1" not in a.values() for a in plan.day_assign.values())
+
+
+def test_free_shot_beats_keeping_a_seat():
+    # X sits in G and plays tonight; bench guard Y plays tonight and can only use G or UTIL... UTIL is taken by Z
+    # (plays tonight). X is also SF-eligible and SF is empty tonight: X should slide to SF so Y gets a game.
+    book = Book({"X": M("X", 30), "Y": M("Y", 25), "Z": M("Z", 30)})
+    mon = DAY["Mon"]
+    games = {"X": [G(mon)], "Y": [G(mon)], "Z": [G(mon)]}
+    pos = {"X": ["SG", "SF"], "Y": ["PG"], "Z": ["C"]}
+    plan = plan_week(book, ["G", "SF", "UTIL"], list(games), games, pos, current={"X": 0, "Z": 2})
+    assert set(plan.day_assign[mon].values()) == {"X", "Y", "Z"}
