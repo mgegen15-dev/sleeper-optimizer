@@ -485,6 +485,17 @@ def build_tonight_lineup(snap, me, book, rid, wdates):
     elig = lambda p, k: _elig(me.plan.slots[k].slot, snap.players.get(p, {}).get("fantasy_positions"))
     free = lambda p: p and p not in used and p not in tonight_pids and p not in reserve_now
     pick = {}
+    from data.news import game_model as _gm
+
+    def plays_tn(p):                     # has a game tonight AND isn't ruled out for it
+        g = next((g for g in snap.week_games(snap.players.get(p, {}).get("team")) if g.date == lineup_date and not g.started), None)
+        if g is None:
+            return False
+        try:
+            m, _ = _gm(book, p, g)
+            return m is None or m.p_play > 0.05
+        except Exception:
+            return True
 
     def take(k, p, shot):
         pick[k] = (p, shot)
@@ -496,21 +507,21 @@ def build_tonight_lineup(snap, me, book, rid, wdates):
             if k in pick:
                 continue
             stt = me.states[k]
-            if level == 1 and free(stt.pid) and not stt.locked and plays_on(stt.pid, lineup_date):
+            if level == 1 and free(stt.pid) and not stt.locked and plays_tn(stt.pid):
                 take(k, stt.pid, True)
             elif level == 2:
-                c = [p for p in starters_now if free(p) and p != stt.pid and plays_on(p, lineup_date) and elig(p, k)]
+                c = [p for p in starters_now if free(p) and p != stt.pid and plays_tn(p) and elig(p, k)]
                 if c:
                     take(k, max(c, key=lambda p: book.get(p).mu), True)
             elif level == 3:
                 c = [p for p in map(str, snap.roster(rid)["players"]) if free(p) and p not in starters_now
-                     and plays_on(p, lineup_date) and elig(p, k)]
+                     and plays_tn(p) and elig(p, k)]
                 if c:
                     take(k, max(c, key=lambda p: book.get(p).mu), True)
-            elif level == 4 and free(stt.pid) and not plays_on(stt.pid, lineup_date):
+            elif level == 4 and free(stt.pid) and not plays_tn(stt.pid):
                 take(k, stt.pid, False)
             elif level == 5:
-                c = [p for p in starters_now if free(p) and not plays_on(p, lineup_date) and elig(p, k)]
+                c = [p for p in starters_now if free(p) and not plays_tn(p) and elig(p, k)]
                 if c:
                     take(k, c[0], False)
     for k in open_idx:
