@@ -74,6 +74,7 @@ def game_str(g):
 def analyse(snap, cfg, mode, timings, state=None):
     sims = cfg["sims"]
     rid = cfg["roster_id"]
+    snap.my_rid = rid               # lock.infer_slots needs to know which roster is ours
     W = snap.week
     wdates = {g.date for gs in snap.team_games.values() for g in gs if g.week == W}
     book = ModelBook(snap.logs, snap.players, snap.proj, cfg, proj_dates=wdates)
