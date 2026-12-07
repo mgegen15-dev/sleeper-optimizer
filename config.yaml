@@ -73,7 +73,7 @@ season:
 
 waivers:
   candidates: 25          # top free agents (by blended FP/G) screened
-  finalists: 6            # get full sims
+  finalists: 25           # get full sims
   min_gp: 3
   drop_threshold_playoff_pp: 1.0   # recommend add/drop only if playoff odds rise >= 1pp ...
   drop_threshold_pwin_pp: 3.0      # ... or this week's P(win) rises >= 3pp
