@@ -50,3 +50,13 @@ def test_below_threshold_waivers_are_watchlist_only():
     assert em.subject(ctx).endswith("no action")
     ctx2 = dict(BASE, waivers=[w("Kenrich Williams", 0.05, 0.02, True)])
     assert "+Kenrich Williams / -Nic Claxton" in em.text(ctx2) and em.subject(ctx2).endswith("Add Kenrich Williams")
+
+
+def test_lineup_section_shows_top_down_with_changes():
+    from report import email as E
+    ctx = dict(lineup=[dict(slot="PG", player="A One", game="", tip="", lock="—", note="no game tonight", then="One Thu 6:00 PM", was=""),
+                       dict(slot="SG", player="B Two", game="vs MIA", tip="Mon 6:30PM", lock="28.6", note="", then="", was="C Three")],
+               bench_tonight=["C Three"])
+    rows = E.lineup_rows(ctx)
+    assert rows[0]["status"] == "no game tonight · then One Thu 6:00 PM"
+    assert rows[1]["was"] == "C Three" and "lock if >= 28.6" in rows[1]["status"]

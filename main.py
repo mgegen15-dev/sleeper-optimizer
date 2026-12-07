@@ -184,7 +184,30 @@ def analyse(snap, cfg, mode, timings, state=None):
         new_pid = assign.get(sp.index)
         if new_pid and new_pid != stt.pid:
             changed.append((sp.slot, new_pid, stt))
+        row["seq_pids"] = {st.pid for st in sp.seq}
+        row["then"] = ", ".join(f"{snap.pname(st.pid).split()[-1]} {clock(st.game, today)}" for st in sp.seq
+                                if st.game.date > lineup_date)
         lineup.append(row)
+    # A swap of two starters who both play tonight and fill only their own slot all week changes nothing:
+    # drop it (keep them where they are) so the email never asks for a pointless reshuffle.
+    idx_of = {s.pid: i for i, s in enumerate(me.states) if s.pid}
+    dropped = set()
+    for slot_i, pid_i, st_i in list(changed):
+        i = next(k for k, s in enumerate(me.states) if s is st_i)
+        j = idx_of.get(pid_i)
+        if j is None or (i, j) in dropped or not st_i.pid or assign.get(j) != st_i.pid:
+            continue
+        if lineup[i]["seq_pids"] <= {pid_i} and lineup[j]["seq_pids"] <= {st_i.pid}:
+            for key in ("player", "game", "tip", "lock", "note", "then"):
+                lineup[i][key], lineup[j][key] = lineup[j][key], lineup[i][key]
+            for a in me.plan.day_assign.values():
+                if a.get(i) == pid_i and a.get(j) == st_i.pid:
+                    a[i], a[j] = st_i.pid, pid_i
+            dropped |= {(i, j), (j, i)}
+    changed = [c for c in changed if not any((next(k for k, s in enumerate(me.states) if s is c[2]), idx_of.get(c[1])) == d for d in dropped)]
+    for row, stt in zip(lineup, me.states):
+        row.pop("seq_pids", None)
+        row["was"] = snap.pname(stt.pid) if stt.pid and snap.pname(stt.pid) != row["player"] else ""
     current = {s.pid for s in me.states if s.pid}
     in_lineup = used | tonight
     for slot, pid, stt in changed:       # net changes only: a swap between two UTIL slots isn't a move
@@ -315,7 +338,10 @@ def analyse(snap, cfg, mode, timings, state=None):
                              my_score=m_me["points"], opp_score=m_opp["points"], my_ev=me.ev, opp_ev=opp.ev,
                              margin=float(margin.mean()), margin_p10=float(np.percentile(margin, 10)),
                              margin_p90=float(np.percentile(margin, 90))),
-               lineup=lineup, moves=moves, locks=locks, locked_list=locked_list, waivers=waivers, trades=trades, assumptions=assumptions,
+               lineup=lineup, bench_tonight=[snap.pname(p) for p in map(str, snap.roster(rid)["players"])
+                                             if snap.pname(p) not in {r["player"] for r in lineup}
+                                             and p not in set(snap.roster(rid).get("reserve") or [])],
+               moves=moves, locks=locks, locked_list=locked_list, waivers=waivers, trades=trades, assumptions=assumptions,
                playoff=playoff)
     # forward calibration test: log our P(win) and a Sleeper-style one (state only; scored at week end)
     from optimize import calibration as cal

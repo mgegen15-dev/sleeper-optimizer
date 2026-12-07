@@ -60,6 +60,22 @@ def subject(ctx) -> str:
     return f"Sleeper | {ctx['date']} | {ctx['pwin'] * 100:.0f}% to win | {top_action(ctx)}"
 
 
+def lineup_rows(ctx):
+    """Tonight's lineup top-down, with the recommended changes already applied."""
+    out = []
+    for r in ctx.get("lineup") or []:
+        if r.get("note", "").startswith("LOCKED"):
+            status = r["note"].split(" (")[0].replace("LOCKED", "locked")
+        elif r.get("game"):
+            status = f"{r['tip'].split()[-1] if r.get('tip') else ''} {r['game']}".strip() + (f" · lock if >= {r['lock']}" if r.get("lock") not in ("", "—", None) else "")
+        else:
+            status = r.get("note") or ""
+        if r.get("then"):
+            status += f" · then {r['then']}"
+        out.append(dict(slot=r["slot"], name=r["player"], status=status, was=r.get("was") or ""))
+    return out
+
+
 def _mode_label(ctx):
     return {"pregame": "Pregame", "postgame": "Post-game"}.get(ctx.get("mode"), "Update")
 
@@ -70,6 +86,14 @@ def text(ctx) -> str:
     L = [f"WEEK {s['week']} · {ctx['date']} · {_mode_label(ctx).upper()}   vs {s['opp']}",
          f"{ctx['pwin'] * 100:.0f}% chance you win this week",
          f"Live {s['my_score']:.1f} - {s['opp_score']:.1f}   Projected final {s['my_ev']:.1f} – {s['opp_ev']:.1f} ({s['margin']:+.1f})", ""]
+    if ctx.get("lineup"):
+        L += [f"TONIGHT'S LINEUP (changes applied)"]
+        for r in lineup_rows(ctx):
+            mark = "NEW " if r["was"] else "    "
+            L.append(f"  {mark}{r['slot']:<5} {r['name']:<24} {r['status']}" + (f"  (replaces {r['was']})" if r["was"] else ""))
+        if ctx.get("bench_tonight"):
+            L.append(f"       Bench: {', '.join(ctx['bench_tonight'])}")
+        L.append("")
     L += ["DO THIS NOW"]
     if ctx.get("do_now"):
         for d in ctx["do_now"]:
@@ -195,6 +219,20 @@ def html(ctx) -> str:
     def card(title, inner):
         out.append(f'<tr><td style="height:12px"></td></tr><tr><td class="card" {CARD}><div {H2} class="m">{escape(title)}</div>{inner}</td></tr>')
 
+    # 1b) tonight's lineup, top-down, changes applied
+    if ctx.get("lineup"):
+        inner = '<table role="presentation" width="100%" cellspacing="0" cellpadding="0">'
+        for r in lineup_rows(ctx):
+            bg = "background:#eff6ff;" if r["was"] else ""
+            inner += (f'<tr style="{bg}"><td class="m" style="width:44px;font-size:12px;color:#6b7280;padding:6px 4px;border-top:1px solid #eef0f3">{escape(r["slot"])}</td>'
+                      f'<td style="padding:6px 4px;border-top:1px solid #eef0f3"><div class="t" style="font-size:14px;font-weight:600;color:#111827">'
+                      + ('<span style="color:#2563eb;font-size:11px;font-weight:800">NEW </span>' if r["was"] else "")
+                      + f'{escape(r["name"])}</div><div class="m" style="font-size:12px;color:#6b7280">{escape(r["status"])}'
+                      + (f' · replaces {escape(r["was"])}' if r["was"] else "") + '</div></td></tr>')
+        inner += "</table>"
+        if ctx.get("bench_tonight"):
+            inner += f'<div class="m" style="font-size:12px;color:#6b7280;margin-top:8px">Bench: {escape(", ".join(ctx["bench_tonight"]))}</div>'
+        card("Tonight's lineup (changes applied)", inner)
     # 2) do this now
     if ctx.get("do_now"):
         inner = "".join(_action_card("LOCK", f"{d['player']} at {d['x']:.1f}",
