@@ -148,100 +148,9 @@ def analyse(snap, cfg, mode, timings, state=None):
     m_me, m_opp = snap.matchup(rid), snap.matchup(opp_rid)
 
     # ---------------- tonight's lineup
-    today = snap.now.date().isoformat()
-    later_today = sorted(d for d in wdates if d >= today)
-    lineup_date = later_today[0] if later_today else today
-    plays_on = lambda pid, d: any(g.date == d and not g.started for g in snap.week_games(snap.players.get(pid, {}).get("team")))
-    reseat_chains(snap, me, lineup_date, plays_on)
-    assign = me.plan.day_assign.get(lineup_date, {})
-    plays_on = lambda pid, d: any(g.date == d and not g.started for g in snap.week_games(snap.players.get(pid, {}).get("team")))
-    lineup, moves, tonight, changed = [], [], set(), []
-    free_shots = []
-    used = set()
-    for sp, stt in zip(me.plan.slots, me.states):
-        row = dict(slot=sp.slot, player="—", game="", tip="", lock="", note="")
-        if sp.frozen is not None:
-            row.update(player=snap.pname(stt.pid), lock="—",
-                       note=(f"LOCKED {sp.frozen:.1f} ({stt.lock_source or 'inferred'})" if stt.locked else f"LOCK NOW at {sp.frozen:.1f}"))
-            used.add(stt.pid)
-        elif sp.keep:
-            row.update(player=snap.pname(sp.option_pid), note=f"keep {sp.option:.1f}", lock="—")
-            used.add(sp.option_pid)
-            if plays_on(sp.option_pid, lineup_date):
-                row["note"] += " (has game: LOCK it)"
-        elif sp.index in assign:
-            pid = assign[sp.index]
-            step = next(s for s in sp.seq if s.pid == pid and s.game.date == lineup_date)
-            row.update(player=snap.pname(pid), game=game_str(step.game), tip=tip_str(step.game),
-                       lock="last game" if step.threshold is None else f"{step.threshold:.1f}")
-            used.add(pid)
-            tonight.add(pid)
-        else:
-            # nobody should play in this slot tonight: park a player without a game tonight
-            tonight_pids = set(assign.values())
-            if stt.pid and not plays_on(stt.pid, lineup_date) and stt.pid not in used and stt.pid not in tonight_pids:
-                nxt = stt.pid          # nobody plays here tonight: leave the current occupant where he is
-            else:
-                nxt = next((s.pid for s in sp.seq if not plays_on(s.pid, lineup_date) and s.pid not in used
-                            and s.pid not in tonight_pids), None)
-            # Free shot: a bench player with a game tonight can fill this empty slot at no cost. If he scores
-            # above what the slot's later games are worth, lock him; otherwise the later game replaces his score.
-            from optimize.lock import eligible as _elig
-            starters_now = {x.pid for x in me.states if x.pid}
-            reserve_now = set(snap.roster(rid).get("reserve") or [])
-            shot = None
-            if (stt.pid and stt.x is None and not stt.locked and plays_on(stt.pid, lineup_date)
-                    and stt.pid not in used and stt.pid not in tonight_pids):
-                shot = stt.pid         # he's already here and plays tonight: keep him (free shot), never bench him
-            elif stt.x is None and not stt.locked:
-                cands = [p for p in map(str, snap.roster(rid)["players"])
-                         if p not in starters_now and p not in reserve_now and p not in used and p not in tonight
-                         and p not in tonight_pids and plays_on(p, lineup_date)
-                         and _elig(sp.slot, snap.players.get(p, {}).get("fantasy_positions"))]
-                if cands:
-                    shot = max(cands, key=lambda p: book.get(p).mu)
-            if shot:
-                g_ = next(g for g in snap.week_games(snap.players.get(shot, {}).get("team")) if g.date == lineup_date and not g.started)
-                bar = f"{sp.value:.1f}" if sp.value else "—"
-                row.update(player=snap.pname(shot), game=game_str(g_), tip=tip_str(g_), lock=bar,
-                           note="free shot: nobody else plays here tonight")
-                used.add(shot)
-                tonight.add(shot)
-                if shot != stt.pid:
-                    changed.append((sp.slot, shot, stt))
-                free_shots.append(f"start {snap.pname(shot)} at {sp.slot}: free shot (nobody else plays there tonight); lock him only if he beats {bar}")
-            else:
-                row.update(player=(snap.pname(nxt) if nxt else "any player w/o game tonight"), note="no game tonight", lock="—")
-                if nxt:
-                    used.add(nxt)
-        new_pid = assign.get(sp.index)
-        if new_pid and new_pid != stt.pid:
-            changed.append((sp.slot, new_pid, stt))
-        row["then"] = ", ".join(f"{snap.pname(st.pid).split()[-1]} {clock(st.game, today)}" for st in sp.seq
-                                if st.game.date > lineup_date)
-        lineup.append(row)
-    for row, stt in zip(lineup, me.states):
-        row["was"] = snap.pname(stt.pid) if stt.pid and snap.pname(stt.pid) != row["player"] else ""
-    current = {s.pid for s in me.states if s.pid}
-    in_lineup = used | tonight
-    for slot, pid, stt in changed:       # net changes only: a swap between two UTIL slots isn't a move
-        shot_msg = next((m for m in free_shots if m.startswith(f"start {snap.pname(pid)} at {slot}:")), None)
-        if shot_msg:
-            moves.append(shot_msg)
-        elif pid not in current:
-            moves.append(f"start {snap.pname(pid)} at {slot}")
-        elif not (slot == "UTIL" and next(s.slot for s in me.states if s.pid == pid) == "UTIL"):
-            moves.append(f"move {snap.pname(pid)} to {slot}")
-    frozen_idx = {sp.index for sp in me.plan.slots if sp.frozen is not None}
-    for s in me.states:                  # anyone leaving the lineup: say what it costs
-        if not s.pid or s.locked or s.index in frozen_idx or s.pid in in_lineup:
-            continue
-        cost = f": benching him forfeits his {s.x:.1f}" if s.x is not None else ""
-        if s.x is None and not plays_on(s.pid, lineup_date):
-            continue
-        if s.x is None and not lineup[me.states.index(s)].get("game"):
-            continue           # guard: benching a tonight player from a slot nobody else uses tonight only loses a free shot
-        moves.append(f"bench {snap.pname(s.pid)}" + (cost or " tonight (his game shouldn't count)"))
+    tl = build_tonight_lineup(snap, me, book, rid, wdates)
+    today, lineup_date, plays_on = tl["today"], tl["lineup_date"], tl["plays_on"]
+    lineup, moves, tonight, used = tl["lineup"], tl["moves"], tl["tonight"], tl["used"]
 
     locked_list = [f"{snap.pname(s.pid)} {s.x:.1f} ({s.lock_source or 'inferred'})" for s in me.states if s.locked]
 
@@ -357,9 +266,7 @@ def analyse(snap, cfg, mode, timings, state=None):
                              my_score=m_me["points"], opp_score=m_opp["points"], my_ev=me.ev, opp_ev=opp.ev,
                              margin=float(margin.mean()), margin_p10=float(np.percentile(margin, 10)),
                              margin_p90=float(np.percentile(margin, 90))),
-               lineup=lineup, bench_tonight=[snap.pname(p) for p in map(str, snap.roster(rid)["players"])
-                                             if snap.pname(p) not in {r["player"] for r in lineup}
-                                             and p not in set(snap.roster(rid).get("reserve") or [])],
+               lineup=lineup, bench_tonight=tl["bench_tonight"],
                moves=moves, locks=locks, locked_list=locked_list, waivers=waivers, trades=trades, assumptions=assumptions,
                playoff=playoff)
     # forward calibration test: log our P(win) and a Sleeper-style one (state only; scored at week end)
@@ -525,6 +432,132 @@ def clock(g, today):
     return t if g.date == today else f"{g.tip:%a} {t}"
 
 
+def build_tonight_lineup(snap, me, book, rid, wdates):
+    """Tonight's lineup table + the moves that get there from the current Sleeper lineup.
+    Pure w.r.t. analyse(): reads snap/me/book (and re-seats me.plan chains via reseat_chains).
+    Returns dict(today, lineup_date, plays_on, lineup, moves, tonight, used, bench_tonight)."""
+    today = snap.now.date().isoformat()
+    later_today = sorted(d for d in wdates if d >= today)
+    lineup_date = later_today[0] if later_today else today
+    plays_on = lambda pid, d: any(g.date == d and not g.started for g in snap.week_games(snap.players.get(pid, {}).get("team")))
+    reseat_chains(snap, me, lineup_date, plays_on)
+    assign = me.plan.day_assign.get(lineup_date, {})
+    plays_on = lambda pid, d: any(g.date == d and not g.started for g in snap.week_games(snap.players.get(pid, {}).get("team")))
+    lineup, moves, tonight, changed = [], [], set(), []
+    free_shots = []
+    used = set()
+    open_idx = []
+    for sp, stt in zip(me.plan.slots, me.states):
+        row = dict(slot=sp.slot, player="—", game="", tip="", lock="", note="")
+        if sp.frozen is not None:
+            row.update(player=snap.pname(stt.pid), lock="—",
+                       note=(f"LOCKED {sp.frozen:.1f} ({stt.lock_source or 'inferred'})" if stt.locked else f"LOCK NOW at {sp.frozen:.1f}"))
+            used.add(stt.pid)
+        elif sp.keep:
+            row.update(player=snap.pname(sp.option_pid), note=f"keep {sp.option:.1f}", lock="—")
+            used.add(sp.option_pid)
+            if plays_on(sp.option_pid, lineup_date):
+                row["note"] += " (has game: LOCK it)"
+        elif sp.index in assign:
+            pid = assign[sp.index]
+            step = next(s for s in sp.seq if s.pid == pid and s.game.date == lineup_date)
+            row.update(player=snap.pname(pid), game=game_str(step.game), tip=tip_str(step.game),
+                       lock="last game" if step.threshold is None else f"{step.threshold:.1f}")
+            used.add(pid)
+            tonight.add(pid)
+        else:
+            open_idx.append(len(lineup))       # nobody planned here tonight: filled in the second pass below
+        new_pid = assign.get(sp.index)
+        if new_pid and new_pid != stt.pid:
+            changed.append((sp.slot, new_pid, stt))
+        row["then"] = ", ".join(f"{snap.pname(st.pid).split()[-1]} {clock(st.game, today)}" for st in sp.seq
+                                if st.game.date > lineup_date)
+        lineup.append(row)
+    # Second pass: slots nobody is planned into tonight. Fill them so no tonight game is wasted and the fewest
+    # moves are needed, in this order: (1) occupant who plays tonight, (2) a displaced starter who plays tonight,
+    # (3) a bench player who plays tonight (free shots), (4) occupant without a game, (5) a displaced starter
+    # without a game, (6) the slot's next planned player, else "any player w/o game tonight".
+    from optimize.lock import eligible as _elig
+    tonight_pids = set(assign.values())
+    reserve_now = set(snap.roster(rid).get("reserve") or [])
+    starters_now = [x.pid for x in me.states if x.pid]
+    elig = lambda p, k: _elig(me.plan.slots[k].slot, snap.players.get(p, {}).get("fantasy_positions"))
+    free = lambda p: p and p not in used and p not in tonight_pids and p not in reserve_now
+    pick = {}
+
+    def take(k, p, shot):
+        pick[k] = (p, shot)
+        used.add(p)
+        if shot:
+            tonight.add(p)
+    for level in range(1, 6):
+        for k in open_idx:
+            if k in pick:
+                continue
+            stt = me.states[k]
+            if level == 1 and free(stt.pid) and not stt.locked and plays_on(stt.pid, lineup_date):
+                take(k, stt.pid, True)
+            elif level == 2:
+                c = [p for p in starters_now if free(p) and p != stt.pid and plays_on(p, lineup_date) and elig(p, k)]
+                if c:
+                    take(k, max(c, key=lambda p: book.get(p).mu), True)
+            elif level == 3:
+                c = [p for p in map(str, snap.roster(rid)["players"]) if free(p) and p not in starters_now
+                     and plays_on(p, lineup_date) and elig(p, k)]
+                if c:
+                    take(k, max(c, key=lambda p: book.get(p).mu), True)
+            elif level == 4 and free(stt.pid) and not plays_on(stt.pid, lineup_date):
+                take(k, stt.pid, False)
+            elif level == 5:
+                c = [p for p in starters_now if free(p) and not plays_on(p, lineup_date) and elig(p, k)]
+                if c:
+                    take(k, c[0], False)
+    for k in open_idx:
+        sp, stt, row = me.plan.slots[k], me.states[k], lineup[k]
+        p, shot = pick.get(k, (None, False))
+        if p is None:
+            p = next((x.pid for x in sp.seq if free(x.pid) and not plays_on(x.pid, lineup_date) and elig(x.pid, k)), None)
+            if p:
+                used.add(p)
+        if shot:
+            g_ = next(g for g in snap.week_games(snap.players.get(p, {}).get("team")) if g.date == lineup_date and not g.started)
+            bar = f"{sp.value:.1f}" if sp.value else None
+            row.update(player=snap.pname(p), game=game_str(g_), tip=tip_str(g_), lock=bar or "—",
+                       note="free shot: nobody else plays here tonight")
+            free_shots.append(f"start {snap.pname(p)} at {sp.slot}: free shot (nobody else plays there tonight); "
+                              + (f"lock him only if he beats {bar}" if bar else "don't lock him unless he has a huge night"))
+        else:
+            row.update(player=(snap.pname(p) if p else "any player w/o game tonight"), note="no game tonight", lock="—")
+        if p and p != stt.pid:
+            changed.append((sp.slot, p, stt))
+    for row, stt in zip(lineup, me.states):
+        row["was"] = snap.pname(stt.pid) if stt.pid and snap.pname(stt.pid) != row["player"] else ""
+    current = {s.pid for s in me.states if s.pid}
+    in_lineup = used | tonight
+    for slot, pid, stt in changed:       # net changes only: a swap between two UTIL slots isn't a move
+        shot_msg = next((m for m in free_shots if m.startswith(f"start {snap.pname(pid)} at {slot}:")), None)
+        if pid in current and slot == "UTIL" and next(s.slot for s in me.states if s.pid == pid) == "UTIL":
+            continue                     # UTIL <-> UTIL is the same seat for the user
+        if shot_msg:
+            moves.append(shot_msg)
+        elif pid not in current:
+            moves.append(f"start {snap.pname(pid)} at {slot}")
+        elif not (slot == "UTIL" and next(s.slot for s in me.states if s.pid == pid) == "UTIL"):
+            moves.append(f"move {snap.pname(pid)} to {slot}")
+    frozen_idx = {sp.index for sp in me.plan.slots if sp.frozen is not None}
+    for s in me.states:                  # anyone leaving the lineup: say what it costs
+        if not s.pid or s.locked or s.index in frozen_idx or s.pid in in_lineup:
+            continue
+        cost = f": benching him forfeits his {s.x:.1f}" if s.x is not None else ""
+        if s.x is None and not plays_on(s.pid, lineup_date):
+            continue
+        moves.append(f"bench {snap.pname(s.pid)}" + (cost or " tonight (his game shouldn't count)"))
+    bench_tonight = [snap.pname(p) for p in map(str, snap.roster(rid)["players"])
+                     if snap.pname(p) not in {r["player"] for r in lineup}
+                     and p not in set(snap.roster(rid).get("reserve") or [])]
+    return dict(today=today, lineup_date=lineup_date, plays_on=plays_on, lineup=lineup, moves=moves,
+                tonight=tonight, used=used, bench_tonight=bench_tonight)
+
 def reseat_chains(snap, me, lineup_date, plays_on):
     """The planner numbers its slot chains arbitrarily, which can ask for cosmetic reshuffles (e.g. Bam F->UTIL,
     Queen UTIL->F when both just play tonight). Re-seat each open chain in the slot that needs the fewest moves
@@ -532,7 +565,8 @@ def reseat_chains(snap, me, lineup_date, plays_on):
     from scipy.optimize import linear_sum_assignment
     from optimize.lock import eligible
     slots = me.plan.slots
-    free = [k for k, sp in enumerate(slots) if sp.frozen is None and not sp.keep and sp.option is None]
+    free = [k for k, sp in enumerate(slots) if sp.frozen is None and not sp.keep and sp.option is None
+            and me.states[k].x is None and getattr(me.states[k], "in_progress", None) is None]
     if len(free) < 2:
         return
     pos = lambda pid: snap.players.get(pid, {}).get("fantasy_positions")
@@ -552,7 +586,7 @@ def reseat_chains(snap, me, lineup_date, plays_on):
                 row.append(0)                                  # nobody plays here tonight; occupant can stay
             else:
                 row.append(1)                                  # needs a move
-        cost.append(row)
+        cost.append([v - (1e-3 if free[i] == c else 0) for i, v in enumerate(row)])
     ri, ci = linear_sum_assignment(cost)
     perm = {free[r]: free[c] for r, c in zip(ri, ci)}         # chain from slot r -> seat k
     if any(cost[r][c] >= BIG for r, c in zip(ri, ci)) or all(a == b for a, b in perm.items()):
