@@ -147,13 +147,13 @@ def text(ctx) -> str:
         for w in rec:
             if w.get("combo"):
                 continue
-            L.append(f"  [expected after claim risk: playoffs {_pp(w.get('exp_dplayoff', w['dplayoff']))}; FAAB left after bid ${w.get('budget_left', '?')}]")
             avail = (f" (waiver claim: submit by {w['claim_deadline']}, ~{w.get('p_claim', 1) * 100:.0f}% to win it at this bid)"
                      if w.get("waivers") and w.get("claim_deadline") else (" (waivers)" if w["waivers"] else
                      (f" (instant FA until his {w['until']} tip)" if w.get("until") else " (instant FA)")))
             who = f"move {w['ir_stash_name']} to IR" if w.get("ir_stash_name") else f"-{w['drop']}"
             L.append(f"  +{w['add']} / {who}  bid ${w['bid']}{avail}  "
-                     f"P(win) {_pp(w['dpwin'])}  playoffs {_pp(w['dplayoff'])}")
+                     f"P(win) {_pp(w['dpwin'])}  playoffs {_pp(w['dplayoff'])}"
+                     + (f"  -> expected after claim risk {_pp(w['exp_dplayoff'])}, FAAB left ${w['budget_left']}" if w.get("waivers") and "exp_dplayoff" in w else ""))
         if ctx.get("waivers") is not None and not rec:
             L.append("  No moves. Best available adds are below the bar.")
         for w in watch:

@@ -166,8 +166,8 @@ def evaluate(snap, cfg, book, book_ros, me_week, opp_week, season, base_po, toda
         only = [p for p in r["players"] if p != drop2] + [ins["add"]]
         dpw_i, dpo_i = run_roster(only, {ins["add"]: today_s})
         pc = cl["p_claim"]
-        out.append(dict(combo=True, add=f"{cl['add']} (claim) + {ins['add']} (now)", drop=drop, drop2=drop2,
-                        claim=cl["add"], instant=ins["add"], bid=cl["bid"], p_claim=pc, budget_left=budget - cl["bid"],
+        out.append(dict(combo=True, add=f"{snap.pname(cl['add'])} (claim) + {snap.pname(ins['add'])} (now)",
+                        drop=snap.pname(drop), drop2=snap.pname(drop2), claim=snap.pname(cl["add"]), instant=snap.pname(ins["add"]), bid=cl["bid"], p_claim=pc, budget_left=budget - cl["bid"],
                         dpwin=pc * dpw_b + (1 - pc) * dpw_i, dplayoff=pc * dpo_b + (1 - pc) * dpo_i,
                         exp_dpwin=pc * dpw_b + (1 - pc) * dpw_i, exp_dplayoff=pc * dpo_b + (1 - pc) * dpo_i,
                         instant_only=(dpw_i, dpo_i), both=(dpw_b, dpo_b), waivers=True, recommend=False,
