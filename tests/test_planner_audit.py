@@ -190,3 +190,18 @@ def test_free_shot_beats_keeping_a_seat():
     pos = {"X": ["SG", "SF"], "Y": ["PG"], "Z": ["C"]}
     plan = plan_week(book, ["G", "SF", "UTIL"], list(games), games, pos, current={"X": 0, "Z": 2})
     assert set(plan.day_assign[mon].values()) == {"X", "Y", "Z"}
+
+
+def test_out_tonight_starter_does_not_trigger_seat_shuffle():
+    # PF1 sits out tonight (no game counted), U2 plays tonight at UTIL. Tonight's players are all current starters,
+    # so whatever the chains prefer, tonight must need zero moves (who first, then fewest moves).
+    book, games, pos = week()
+    games["PF1"] = [g for g in games["PF1"] if g.date != DAY["Mon"]]
+    cur = {p: i for i, p in enumerate(NOW)}
+    for seed in range(5):                              # vary projections a bit to shake chain preferences
+        rng = np.random.default_rng(seed)
+        for p in book.m:
+            book.m[p] = M(p, WEEK[p][0] * rng.uniform(0.8, 1.2), WEEK[p][1])
+        plan = plan_week(book, SLOTS, list(WEEK), games, pos, current=cur)
+        for s, p in plan.day_assign[DAY["Mon"]].items():
+            assert SLOTS[cur[p]] == SLOTS[s], f"seed {seed}: {p} moved {SLOTS[cur[p]]} -> {SLOTS[s]}"

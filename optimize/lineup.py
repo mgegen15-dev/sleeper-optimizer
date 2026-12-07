@@ -69,13 +69,10 @@ def chain_value(book, steps) -> float | None:
     return V
 
 
-def G_ok(gain):
-    return gain > -1e-9
-
-
 def plan_week(book: ModelBook, slot_names: list, pool: list, games_by_pid: dict, positions: dict,
               frozen: dict | None = None, options: dict | None = None, pinned: dict | None = None,
-              blocked: dict | None = None, holds: dict | None = None, current: dict | None = None) -> Plan:
+              blocked: dict | None = None, holds: dict | None = None, current: dict | None = None,
+              _reseated: bool = False) -> Plan:
     """pool: pids available to start. games_by_pid: pid -> remaining Games (chronological).
     frozen: slot -> locked value. options: slot -> (pid, x). pinned: (pid, date) -> slot (game in progress, or
     a held player's next game). holds: slot -> (pid, x): a lockable counting score held through his next game;
@@ -112,10 +109,9 @@ def plan_week(book: ModelBook, slot_names: list, pool: list, games_by_pid: dict,
     days = sorted({g.date for pid in pool for g in games_by_pid.get(pid, [])}, reverse=True)
     day_assign = {}
     EPS_FREE = 1e-6
-    # Tonight (the first day) only: keeping a player in the seat he's in is worth up to STAY points. Later days are
-    # re-planned on every run anyway, so a cross-slot shuffle tonight that the chains rate a few tenths higher is
-    # mostly an artifact of how the chains were built, and it costs Michael pointless moves.
-    STAY = 0.3
+    # Tonight, seating one more player who plays is preferred over small chain-value differences (it's a free option;
+    # chain values for tonight are approximate). Seats are settled afterwards by _fewest_moves_tonight.
+    FREE_TONIGHT = 0.6
     first = days[-1] if days else None
     for d in days:
         P = [(pid, g) for pid in pool for g in games_by_pid.get(pid, []) if g.date == d]
@@ -152,9 +148,7 @@ def plan_week(book: ModelBook, slot_names: list, pool: list, games_by_pid: dict,
                 gain = f(s, nv) - f(s, C[s])
                 if opt[s] is None and gain > -1e-9:
                     # free shot: costs nothing. Tonight, seating one more player who plays outranks keeping seats.
-                    gain = max(gain, 0.0) + (2 * STAY if d == first else 0.0) + EPS_FREE * (1 + m.expected(fac) / 100)
-                if d == first and current.get(pid) == s and G_ok(gain):
-                    gain += STAY
+                    gain = max(gain, 0.0) + (FREE_TONIGHT if d == first else 0.0) + EPS_FREE * (1 + m.expected(fac) / 100)
                 G[i, s] = gain + (1e6 if pin == s else 0.0)
         rows, cols = linear_sum_assignment(G, maximize=True)
         day_assign[d] = {}
@@ -186,6 +180,16 @@ def plan_week(book: ModelBook, slot_names: list, pool: list, games_by_pid: dict,
                     da.pop(s, None)
         ev += sp.value
         out.append(sp)
+    _assign_fallbacks(book, slot_names, pool, games_by_pid, positions, out, day_assign)
+    plan = Plan(out, ev, day_assign)
+    if current and not _reseated and days:
+        plan = _fewest_moves_tonight(plan, book, slot_names, pool, games_by_pid, positions, frozen, options, pinned,
+                                     blocked, holds, current, days[-1])
+    return plan
+
+
+
+def _assign_fallbacks(book, slot_names, pool, games_by_pid, positions, out, day_assign, claimed=None):
     # "wait for news": if the last player in a slot is questionable, his status is known before tip; if he is
     # ruled out (DNP = 0, nothing forfeited) the slot can take an unused player whose game is later.
     # Each (player, game) backs up at most one slot.
@@ -193,7 +197,7 @@ def plan_week(book: ModelBook, slot_names: list, pool: list, games_by_pid: dict,
     for d, a in day_assign.items():
         for s_, p_ in a.items():
             used_on.setdefault(p_, set()).add(d)
-    claimed = set()
+    claimed = set() if claimed is None else claimed
     for sp in out:
         if not sp.seq or sp.frozen is not None or sp.keep:
             continue
@@ -216,4 +220,98 @@ def plan_week(book: ModelBook, slot_names: list, pool: list, games_by_pid: dict,
         sp.fallback = best
         if best:
             claimed.add((best[0], best[1].date))
-    return Plan(out, ev, day_assign)
+
+
+def _policy_value(book, steps):
+    """Expected value of a slot that follows `steps` with their stored lock bars (last step: whatever he scores)."""
+    V = None
+    for st in reversed(steps):
+        m, fac = game_model(book, st.pid, st.game)
+        x = m.mu * fac * m.R
+        if V is None or st.threshold is None:
+            V = m.expected(fac)
+        else:
+            hit = x >= st.threshold
+            V = m.p_play * float(np.mean(np.where(hit, x, V))) + (1 - m.p_play) * V
+    return V
+
+
+def _fewest_moves_tonight(plan, book, slot_names, pool, games_by_pid, positions, frozen, options, pinned, blocked,
+                          holds, current, first):
+    """WHO plays tonight comes from the plan; WHERE is re-seated with the fewest moves, and the later-day chains
+    (built first, with arbitrary slot labels) are re-matched to slots around those seats. A later chain is just a
+    schedule of who plays later; it can live in any slot all its players fit. Kept unless it costs > MAX_COST."""
+    MAX_COST = 1.0                     # week points (~0.5pp win): a seat move must be worth at least this
+    tonight = plan.day_assign.get(first, {})
+    fixed = set(frozen) | set(options) | set(blocked) | {s for (p, d), s in pinned.items() if d == first}
+    free = [k for k in range(len(slot_names)) if k not in fixed]
+    movers = [p for k, p in tonight.items() if k in free]
+    if not movers or len(free) < 2:
+        return plan
+    cost = np.full((len(movers), len(free)), 1e6)
+    for i, p in enumerate(movers):
+        for j, k in enumerate(free):
+            if eligible(slot_names[k], positions.get(p)):
+                cost[i, j] = 0.0 if current.get(p) == k else 1.0
+    r, c = linear_sum_assignment(cost)
+    if cost[r, c].max() >= 1e6:
+        return plan
+    seat_of = {free[j]: movers[i] for i, j in zip(r, c)}
+    tstep = {st.pid: st for k in free for st in plan.slots[k].seq if st.game.date == first}
+    later = {k: [st for st in plan.slots[k].seq if st.game.date > first] for k in free}
+    cont = {k: (_policy_value(book, later[k]) if later[k] else None) for k in free}
+
+    def delta(pid, k):
+        d_ = 0.0
+        for j in free:
+            if j != k and cont[j] is not None and any(st.pid == pid for st in later[j]):
+                rest = chain_value(book, [st for st in later[j] if st.pid != pid])
+                d_ += max(0.0, cont[j] - (rest or 0.0))
+        return d_
+
+    W = np.full((len(free), len(free)), NEG)          # chain (by its old slot) -> seat
+    bars = {}
+    for a, k in enumerate(free):
+        members = {st.pid for st in later[k]}
+        for b, s in enumerate(free):
+            if not all(eligible(slot_names[s], positions.get(p_)) for p_ in members):
+                continue
+            t = seat_of.get(s)
+            if t is None:
+                W[a, b] = cont[k] or 0.0
+                continue
+            m, fac = game_model(book, t, tstep[t].game)
+            dl = delta(t, k)
+            if cont[k] is None and dl <= 1e-12:
+                W[a, b], bars[(k, s)] = m.expected(fac), None
+            else:
+                bar = (cont[k] or 0.0) + dl
+                W[a, b], bars[(k, s)] = float(expected_max(m, bar, fac)[0]) - dl, bar
+    ra, cb = linear_sum_assignment(W, maximize=True)
+    if W[ra, cb].min() <= NEG / 2:
+        return plan
+    out = list(plan.slots)
+    for a, b in zip(ra, cb):
+        k, s = free[a], free[b]
+        sp = SlotPlan(s, slot_names[s])
+        t = seat_of.get(s)
+        sp.seq = ([Step(t, tstep[t].game, bars[(k, s)])] if t else []) + list(later[k])
+        sp.value = float(W[a, b])
+        out[s] = sp
+    day_assign = {}
+    for sp in out:
+        for st in sp.seq:
+            day_assign.setdefault(st.game.date, {})[sp.index] = st.pid
+    for sp in out:
+        sp.fallback = None if sp.index in free else sp.fallback
+    taken_fb = {(sp.fallback[0], sp.fallback[1].date) for sp in out if sp.index not in free and sp.fallback}
+    _assign_fallbacks(book, slot_names, pool, games_by_pid, positions,
+                      [sp for sp in out if sp.index in free], day_assign, taken_fb)
+    ev = sum(sp.value for sp in out)
+    alt = Plan(out, ev, day_assign)
+    # judge on the joint simulation (same paths), which prices cross-slot locks exactly
+    from optimize.montecarlo import Draws, simulate_plan
+    d = Draws(book, 4000, 12345)
+    if simulate_plan(alt, d).mean() < simulate_plan(plan, d).mean() - MAX_COST:
+        return plan
+    return alt
