@@ -156,6 +156,7 @@ def analyse(snap, cfg, mode, timings, state=None):
     assign = me.plan.day_assign.get(lineup_date, {})
     plays_on = lambda pid, d: any(g.date == d and not g.started for g in snap.week_games(snap.players.get(pid, {}).get("team")))
     lineup, moves, tonight, changed = [], [], set(), []
+    free_shots = []
     used = set()
     for sp, stt in zip(me.plan.slots, me.states):
         row = dict(slot=sp.slot, player="—", game="", tip="", lock="", note="")
@@ -183,9 +184,32 @@ def analyse(snap, cfg, mode, timings, state=None):
             else:
                 nxt = next((s.pid for s in sp.seq if not plays_on(s.pid, lineup_date) and s.pid not in used
                             and s.pid not in tonight_pids), None)
-            row.update(player=(snap.pname(nxt) if nxt else "any player w/o game tonight"), note="no game tonight", lock="—")
-            if nxt:
-                used.add(nxt)
+            # Free shot: a bench player with a game tonight can fill this empty slot at no cost. If he scores
+            # above what the slot's later games are worth, lock him; otherwise the later game replaces his score.
+            from optimize.lock import eligible as _elig
+            starters_now = {x.pid for x in me.states if x.pid}
+            reserve_now = set(snap.roster(rid).get("reserve") or [])
+            shot = None
+            if stt.x is None and not stt.locked:
+                cands = [p for p in map(str, snap.roster(rid)["players"])
+                         if p not in starters_now and p not in reserve_now and p not in used and p not in tonight
+                         and p not in tonight_pids and plays_on(p, lineup_date)
+                         and _elig(sp.slot, snap.players.get(p, {}).get("fantasy_positions"))]
+                if cands:
+                    shot = max(cands, key=lambda p: book.get(p).mu)
+            if shot:
+                g_ = next(g for g in snap.week_games(snap.players.get(shot, {}).get("team")) if g.date == lineup_date and not g.started)
+                bar = f"{sp.value:.1f}" if sp.value else "—"
+                row.update(player=snap.pname(shot), game=game_str(g_), tip=tip_str(g_), lock=bar,
+                           note="free shot: nobody else plays here tonight")
+                used.add(shot)
+                tonight.add(shot)
+                changed.append((sp.slot, shot, stt))
+                free_shots.append(f"start {snap.pname(shot)} at {sp.slot}: free shot (nobody else plays there tonight); lock him only if he beats {bar}")
+            else:
+                row.update(player=(snap.pname(nxt) if nxt else "any player w/o game tonight"), note="no game tonight", lock="—")
+                if nxt:
+                    used.add(nxt)
         new_pid = assign.get(sp.index)
         if new_pid and new_pid != stt.pid:
             changed.append((sp.slot, new_pid, stt))
@@ -197,7 +221,10 @@ def analyse(snap, cfg, mode, timings, state=None):
     current = {s.pid for s in me.states if s.pid}
     in_lineup = used | tonight
     for slot, pid, stt in changed:       # net changes only: a swap between two UTIL slots isn't a move
-        if pid not in current:
+        shot_msg = next((m for m in free_shots if m.startswith(f"start {snap.pname(pid)} at {slot}:")), None)
+        if shot_msg:
+            moves.append(shot_msg)
+        elif pid not in current:
             moves.append(f"start {snap.pname(pid)} at {slot}")
         elif not (slot == "UTIL" and next(s.slot for s in me.states if s.pid == pid) == "UTIL"):
             moves.append(f"move {snap.pname(pid)} to {slot}")
@@ -637,8 +664,11 @@ def build_view(snap, cfg, mode, me, book, locks, moves, in_lineup, lineup_date, 
                 return callmap.get(name, {}).get("dpwin")
         return None
     for st_m in starts:
-        mm = _re.match(r"start (.+) at (\S+)", st_m)
-        x, slot = mm.group(1), mm.group(2)
+        mm = _re.match(r"start (.+?) at (\w+)(?:: (.*))?$", st_m)
+        x, slot, extra = mm.group(1), mm.group(2), mm.group(3)
+        if extra:
+            move_cards.append(dict(text=f"Move {x} into {slot}: {extra}", dpwin=None))
+            continue
         if benches:
             bm = benches.pop(0)
             y = _re.match(r"bench (.+?)(:| tonight|$)", bm).group(1)
