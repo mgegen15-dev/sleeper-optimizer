@@ -190,7 +190,10 @@ def analyse(snap, cfg, mode, timings, state=None):
             starters_now = {x.pid for x in me.states if x.pid}
             reserve_now = set(snap.roster(rid).get("reserve") or [])
             shot = None
-            if stt.x is None and not stt.locked:
+            if (stt.pid and stt.x is None and not stt.locked and plays_on(stt.pid, lineup_date)
+                    and stt.pid not in used and stt.pid not in tonight_pids):
+                shot = stt.pid         # he's already here and plays tonight: keep him (free shot), never bench him
+            elif stt.x is None and not stt.locked:
                 cands = [p for p in map(str, snap.roster(rid)["players"])
                          if p not in starters_now and p not in reserve_now and p not in used and p not in tonight
                          and p not in tonight_pids and plays_on(p, lineup_date)
@@ -204,7 +207,8 @@ def analyse(snap, cfg, mode, timings, state=None):
                            note="free shot: nobody else plays here tonight")
                 used.add(shot)
                 tonight.add(shot)
-                changed.append((sp.slot, shot, stt))
+                if shot != stt.pid:
+                    changed.append((sp.slot, shot, stt))
                 free_shots.append(f"start {snap.pname(shot)} at {sp.slot}: free shot (nobody else plays there tonight); lock him only if he beats {bar}")
             else:
                 row.update(player=(snap.pname(nxt) if nxt else "any player w/o game tonight"), note="no game tonight", lock="—")
@@ -235,6 +239,8 @@ def analyse(snap, cfg, mode, timings, state=None):
         cost = f": benching him forfeits his {s.x:.1f}" if s.x is not None else ""
         if s.x is None and not plays_on(s.pid, lineup_date):
             continue
+        if s.x is None and not lineup[me.states.index(s)].get("game"):
+            continue           # guard: benching a tonight player from a slot nobody else uses tonight only loses a free shot
         moves.append(f"bench {snap.pname(s.pid)}" + (cost or " tonight (his game shouldn't count)"))
 
     locked_list = [f"{snap.pname(s.pid)} {s.x:.1f} ({s.lock_source or 'inferred'})" for s in me.states if s.locked]
