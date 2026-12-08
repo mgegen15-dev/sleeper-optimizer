@@ -48,3 +48,13 @@ def test_ir_stash_keeps_player_but_removes_his_games():
     snap = make_snap()
     inp = team_inputs(snap, 10, roster_override=["1380", "1272", "2091", "2065", "2090", "9999"], extra_reserve=["2065"])
     assert "2065" not in inp["pool"] and "2065" in inp["roster"]
+
+
+def test_claim_deadline_uses_exact_clear_time_same_day():
+    from datetime import datetime, date
+    from zoneinfo import ZoneInfo
+    from optimize.waivers import claim_deadline
+    at = datetime(2026, 12, 8, 18, 0, tzinfo=ZoneInfo("America/Chicago"))   # clears Tue 6 PM, not "Mon 11:59 PM"
+    assert claim_deadline({"clears": at.date(), "clears_at": at}) == "Tue 6:00 PM"
+    assert claim_deadline({"clears": date(2026, 12, 9)}) == "Tue 11:59 PM"
+    assert claim_deadline({}) is None
