@@ -59,6 +59,7 @@ def save_state(cfg, st):
     st["pregame_sent"] = st.get("pregame_sent", [])[-30:]
     st["finals_alerted"] = st.get("finals_alerted", [])[-300:]
     st["lock_alerts"] = st.get("lock_alerts", [])[-300:]
+    st["status_alerts"] = st.get("status_alerts", [])[-100:]
     p.write_text(json.dumps(st, indent=1), encoding="utf-8")
 
 
@@ -263,6 +264,7 @@ def analyse(snap, cfg, mode, timings, state=None):
         state["deadlines"] = dl
     n_actions = len(moves) + sum(1 for d in locks if d["decision"] == "LOCK") + sum(1 for w in waivers or [] if w["recommend"])
     ctx = dict(date=snap.now.strftime("%a %b %d"), pwin=pw, n_actions=n_actions, lineup_date=lineup_date,
+               tonight_recs=dict(date=lineup_date, pids=list(tl.get("moved_in") or [])),
                snapshot=dict(week=W, me=snap.team_name(rid), opp=snap.team_name(opp_rid), opp_owner=snap.owner_name(opp_rid),
                              my_score=m_me["points"], opp_score=m_opp["points"], my_ev=me.ev, opp_ev=opp.ev,
                              margin=float(margin.mean()), margin_p10=float(np.percentile(margin, 10)),
@@ -434,6 +436,27 @@ def clock(g, today):
     return t if g.date == today else f"{g.tip:%a} {t}"
 
 
+def tonight_p_play(snap, book, pid, date):
+    """(P(play), game) for pid's unstarted game on `date` (None, None if he has none). Uses the news-adjusted
+    per-game model; falls back to the player's base P(play)."""
+    g = next((g for g in snap.week_games(snap.players.get(pid, {}).get("team")) if g.date == date and not g.started), None)
+    if g is None:
+        return None, None
+    status = (snap.players.get(pid, {}).get("injury_status") or "").lower()
+    if status in ("out", "sus", "suspension"):
+        return 0.0, g
+    from data.news import game_model
+    try:
+        m, _ = game_model(book, pid, g)
+        return (1.0 if m is None else float(m.p_play)), g
+    except Exception:
+        return float(getattr(book.get(pid), "p_play", 1.0) or 0.0), g
+
+
+RULED_OUT_P = 0.05      # at or below this P(play) a player is treated as out: never put in tonight's lineup
+CHECK_P = 0.9           # below this (GTD / questionable) every move that starts him says to check before tip
+
+
 def build_tonight_lineup(snap, me, book, rid, wdates):
     """Tonight's lineup table + the moves that get there from the current Sleeper lineup.
     Pure w.r.t. analyse(): reads snap/me/book (and re-seats me.plan chains via reseat_chains).
@@ -460,7 +483,7 @@ def build_tonight_lineup(snap, me, book, rid, wdates):
             used.add(sp.option_pid)
             if plays_on(sp.option_pid, lineup_date):
                 row["note"] += " (has game: LOCK it)"
-        elif sp.index in assign:
+        elif sp.index in assign and (tonight_p_play(snap, book, assign[sp.index], lineup_date)[0] or 0.0) > RULED_OUT_P:
             pid = assign[sp.index]
             step = next(s for s in sp.seq if s.pid == pid and s.game.date == lineup_date)
             row.update(player=snap.pname(pid), game=game_str(step.game), tip=tip_str(step.game),
@@ -470,6 +493,8 @@ def build_tonight_lineup(snap, me, book, rid, wdates):
         else:
             open_idx.append(len(lineup))       # nobody planned here tonight: filled in the second pass below
         new_pid = assign.get(sp.index)
+        if new_pid and (tonight_p_play(snap, book, new_pid, lineup_date)[0] or 0.0) <= RULED_OUT_P:
+            new_pid = None               # ruled out tonight: the planner's pick is dropped, the slot is refilled below
         if new_pid and new_pid != stt.pid:
             changed.append((sp.slot, new_pid, stt))
         row["then"] = ", ".join(f"{snap.pname(st.pid).split()[-1]} {clock(st.game, today)}" for st in sp.seq
@@ -480,7 +505,7 @@ def build_tonight_lineup(snap, me, book, rid, wdates):
     # (3) a bench player who plays tonight (free shots), (4) occupant without a game, (5) a displaced starter
     # without a game, (6) the slot's next planned player, else "any player w/o game tonight".
     from optimize.lock import eligible as _elig
-    tonight_pids = set(assign.values())
+    tonight_pids = {p for p in assign.values() if (tonight_p_play(snap, book, p, lineup_date)[0] or 0.0) > RULED_OUT_P}
     reserve_now = set(snap.roster(rid).get("reserve") or [])
     starters_now = [x.pid for x in me.states if x.pid]
     elig = lambda p, k: _elig(me.plan.slots[k].slot, snap.players.get(p, {}).get("fantasy_positions"))
@@ -489,14 +514,8 @@ def build_tonight_lineup(snap, me, book, rid, wdates):
     from data.news import game_model as _gm
 
     def plays_tn(p):                     # has a game tonight AND isn't ruled out for it
-        g = next((g for g in snap.week_games(snap.players.get(p, {}).get("team")) if g.date == lineup_date and not g.started), None)
-        if g is None:
-            return False
-        try:
-            m, _ = _gm(book, p, g)
-            return m is None or m.p_play > 0.05
-        except Exception:
-            return True
+        pp, g = tonight_p_play(snap, book, p, lineup_date)
+        return g is not None and pp > RULED_OUT_P
 
     def take(k, p, shot):
         pick[k] = (p, shot)
@@ -565,11 +584,31 @@ def build_tonight_lineup(snap, me, book, rid, wdates):
         if s.x is None and not plays_on(s.pid, lineup_date):
             continue
         moves.append(f"bench {snap.pname(s.pid)}" + (cost or " tonight (his game shouldn't count)"))
+    # anyone moved in tonight who isn't a sure thing: the move itself says to check his status before tip
+    moved_in = []
+    for slot, pid, stt in changed:
+        pp, g = tonight_p_play(snap, book, pid, lineup_date)
+        if g is None:
+            continue
+        moved_in.append(pid)
+        if pp >= CHECK_P:
+            continue
+        tag = snap.players.get(pid, {}).get("injury_status") or "questionable"
+        fallback = snap.pname(stt.pid) if stt.pid and stt.pid != pid else "your current player"
+        warn = (f"{tag}, check he's active before his {tip_str(g)} tip; if he's ruled out, leave {fallback} in "
+                f"(~{pp:.0%} to play)")
+        nm = snap.pname(pid)
+        for i, m in enumerate(moves):
+            if m.startswith(f"start {nm} at ") or m.startswith(f"move {nm} to "):
+                moves[i] = m + ("; " if ": " in m else ": ") + warn
+        for row in lineup:
+            if row["player"] == nm:
+                row["note"] = ((row.get("note") or "") + f" · {tag}: check before tip").lstrip(" ·")
     bench_tonight = [snap.pname(p) for p in map(str, snap.roster(rid)["players"])
                      if snap.pname(p) not in {r["player"] for r in lineup}
                      and p not in set(snap.roster(rid).get("reserve") or [])]
     return dict(today=today, lineup_date=lineup_date, plays_on=plays_on, lineup=lineup, moves=moves,
-                tonight=tonight, used=used, bench_tonight=bench_tonight)
+                tonight=tonight, used=used, bench_tonight=bench_tonight, moved_in=moved_in)
 
 def reseat_chains(snap, me, lineup_date, plays_on):
     """The planner numbers its slot chains arbitrarily, which can ask for cosmetic reshuffles (e.g. Bam F->UTIL,
@@ -748,6 +787,36 @@ def open_calls(snap, cfg):
     return out
 
 
+def ruled_out_recs(snap, cfg, state, items=None):
+    """Keys 'pid:date' of players the last sent email moved into tonight's lineup who are now ruled out
+    (Sleeper status Out, or a fresh ESPN 'Out') before their game starts, not yet alerted."""
+    recs = state.get("tonight_recs") or {}
+    date, pids = recs.get("date"), recs.get("pids") or []
+    if not pids or date != snap.now.date().isoformat():
+        return []
+    if items is None:
+        try:
+            from data import news as nw
+            from data.sleeper import SleeperClient
+            cl = SleeperClient(cfg["cache_dir"], cfg["http"]["timeout_s"], cfg["http"]["retries"], offline=getattr(snap, "offline", False))
+            feed = cl.get(nw.URL, "espn/injuries.json", max_age_h=0.25)
+            items = nw.match(nw.parse(feed), snap.players) if feed else {}
+        except Exception:
+            items = {}
+    out = []
+    for pid in pids:
+        g = next((g for g in snap.week_games(snap.players.get(pid, {}).get("team")) if g.date == date), None)
+        if g is None or g.started:
+            continue
+        sl = (snap.players.get(pid, {}).get("injury_status") or "").lower()
+        it = items.get(pid)
+        espn_out = it is not None and (it.status or "").lower() == "out"
+        key = f"{pid}:{date}"
+        if (sl == "out" or espn_out) and key not in state.get("status_alerts", []):
+            out.append(key)
+    return out
+
+
 def decide_auto(snap, cfg, state):
     """-> (mode, finals_to_mark, label). See optimize/schedule.py for the rules."""
     from optimize import schedule as sch
@@ -764,6 +833,11 @@ def decide_auto(snap, cfg, state):
                                           have_games=bool(games_today), send_time=sc.get("pregame_send_time"))
     if send:
         return "pregame", [], label
+    # a player the last email told you to start tonight has since been ruled out: send a corrected lineup
+    hit = ruled_out_recs(snap, cfg, state)
+    if hit:
+        state.setdefault("status_alerts", []).extend(hit)
+        return "pregame", [], "status-change"
     # pickup / claim deadlines from the last analysed run: alert >= 45 min before, once each
     for d in state.get("deadlines", []) or []:
         at = datetime.fromisoformat(d["at"])
@@ -907,7 +981,7 @@ def _main(argv=None):
         timings["source_issues"] = len(snap.failures)
     ctx["assumptions"].append("Runtime: " + ", ".join(f"{k} {v}" for k, v in timings.items()))
     subj, txt, html = em.subject(ctx), em.text(ctx), em.html(ctx)
-    if label in ("late", "catch-up", "lock-window", "pickup-deadline", "claim-deadline"):
+    if label in ("late", "catch-up", "lock-window", "pickup-deadline", "claim-deadline", "status-change"):
         subj = subj.replace("Sleeper |", f"Sleeper ({label}) |", 1)
     if a.test:
         subj = "[TEST] " + subj
@@ -932,6 +1006,8 @@ def _main(argv=None):
         return 0
     if mode == "pregame":
         state.setdefault("pregame_sent", []).append(now.date().isoformat())
+    if ctx.get("tonight_recs"):
+        state["tonight_recs"] = ctx["tonight_recs"]     # lets a later run catch a late scratch and correct it
     state.setdefault("finals_alerted", []).extend(finals)
     from optimize import schedule as sch   # one reminder per tip cluster: mark calls this email covered
     horizon = cfg["schedule"]["lock_batch_min"] + (cfg["schedule"]["pregame_lead_min"] if mode == "pregame" else 0)
