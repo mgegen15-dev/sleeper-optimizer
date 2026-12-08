@@ -143,3 +143,8 @@ email:
   password_env: GMAIL_APP_PASSWORD
   smtp_host: smtp.gmail.com
   smtp_port: 465
+
+review:                 # nightly self-review (python main.py --mode review); report is encrypted, see optimize/journal.py
+  after_hour: 6         # CT: last night's stat lines are posted by then
+  pubkey: review_pubkey.pem
+  out_dir: review_out

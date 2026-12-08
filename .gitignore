@@ -6,3 +6,4 @@ __pycache__/
 *.local.*
 .venv/
 state/
+review_out/

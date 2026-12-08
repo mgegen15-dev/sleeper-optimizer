@@ -1,0 +1,65 @@
+"""Self-review loop: journaled forecasts are graded against final results; the report round-trips encrypted."""
+from types import SimpleNamespace as NS
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+from data.loader import Game, GameLog
+from optimize import journal as jr
+
+
+def _snap():
+    games = {"AAA": [Game("g1", "2026-12-01", 7, "AAA", "BBB", True, final=True, started=True),
+                     Game("g2", "2026-12-03", 7, "AAA", "CCC", True, final=True, started=True)]}
+    logs = {"1": [GameLog("1", "2026-12-01", 7, "AAA", "BBB", 45.0)],           # played g1, DNP g2
+            "2": [GameLog("2", "2026-12-01", 7, "AAA", "BBB", 10.0), GameLog("2", "2026-12-03", 7, "AAA", "CCC", 12.0)]}
+    snap = NS(players={"1": {"team": "AAA"}, "2": {"team": "AAA"}}, logs=logs, team_games=games,
+              stat_dates={("AAA", "2026-12-01"), ("AAA", "2026-12-03")}, week=7, now=__import__("datetime").datetime(2026, 12, 5, 9))
+    snap.week_games = lambda team, week=None: [g for g in games.get(team, []) if week is None or g.week == week]
+    snap.pname = lambda p: f"P{p}"
+    return snap
+
+
+def _state():
+    pred = lambda p, mu: dict(p=p, mu=mu, sd=8.0, status=None, mine=True, tip="2026-12-01T19:00:00-06:00")
+    return {"pregame_sent": ["2026-12-01"], "journal": [dict(
+        at="2026-12-01T17:00:00-06:00", mode="pregame", week=7, lineup_date="2026-12-01",
+        lineup=[dict(slot="G", pid="1", note="")], locks=[], preds={"1|2026-12-01": pred(0.97, 20.0), "2|2026-12-01": pred(0.97, 10.0)}),
+        dict(at="2026-12-03T17:00:00-06:00", mode="pregame", week=7, lineup_date="2026-12-03",
+             lineup=[dict(slot="G", pid="1", note="")], locks=[dict(pid="2", x=10.0, choice="hold", next_date="2026-12-03")],
+             preds={"1|2026-12-03": dict(pred(0.95, 20.0), tip="2026-12-03T19:00:00-06:00")})]}
+
+
+def test_review_grades_forecasts_and_flags_mistakes():
+    rep = jr.review(_snap(), {}, _state(), today="2026-12-05")
+    s = rep["summary"]
+    assert s["n_forecasts"] == 3 and s["n_played"] == 2
+    kinds = [i["kind"] for i in rep["issues"]]
+    assert "started_dnp" in kinds            # P1 was in tonight's lineup on 12-03 and didn't play
+    assert "confident_dnp" in kinds          # ...with p_play 0.95
+    assert "big_miss" in kinds               # 45 vs 20 +/- 8
+    lk = next(i for i in rep["issues"] if i["kind"] == "lock_call")
+    assert lk["later"] == [12.0] and lk["hindsight_best"] == "ride"
+    assert rep["delivery"]["pregame_missed"] == ["2026-12-03"]
+
+
+def test_forecast_after_tip_is_ignored():
+    st = _state()
+    st["journal"][1]["preds"]["1|2026-12-03"]["tip"] = "2026-12-03T16:00:00-06:00"   # email sent after tip
+    rep = jr.review(_snap(), {}, st, today="2026-12-05")
+    assert rep["summary"]["n_forecasts"] == 2
+
+
+def test_report_encryption_round_trip():
+    k = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pub = k.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+    priv = k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    blob = jr.encrypt_report({"a": [1, 2]}, pub)
+    assert b'"a"' not in blob
+    assert jr.decrypt_report(blob, priv) == {"a": [1, 2]}
+
+
+def test_record_trims_old_entries():
+    st = {"journal": [dict(at="2026-11-01T10:00:00-06:00")]}
+    jr.record(st, dict(at="2026-12-05T10:00:00-06:00"))
+    assert [e["at"][:10] for e in st["journal"]] == ["2026-12-05"]

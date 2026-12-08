@@ -345,6 +345,11 @@ def analyse(snap, cfg, mode, timings, state=None):
             card["proof"] = (f"pick {hit['pick_pwin'] * 100:.1f}% vs {hit['best']} {hit['best_pwin'] * 100:.1f}% "
                              f"({hit['diff'] * 100:+.1f} ± {hit['se'] * 100:.1f}{', tie' if hit['tie'] else ''})"
                              + (f" · self-check: {hit['best']} is better beyond noise, start him instead" if hit["overturned"] else ""))
+    from optimize import journal as jr     # what this email predicted/recommended, graded by --mode review later
+    try:
+        ctx["_journal"] = jr.build_entry(snap, cfg, book, me, ctx, mode)
+    except Exception as e:
+        snap.failures.append(f"Journal entry failed ({type(e).__name__})")
     return ctx, me
 
 
@@ -894,6 +899,37 @@ def ingest_locks(snap, cfg, a, persist=True):
     return notes
 
 
+def run_review(cfg, state, now, a, t0):
+    """Grade the journal against final results; write the report ENCRYPTED to review_out/ (league data never
+    goes to logs or git in the clear). Once a day, after rc.after_hour CT, unless --force."""
+    from optimize import journal as jr
+    rc = cfg.get("review", {})
+    today = now.date().isoformat()
+    if not a.force and (state.get("reviewed") == today or now.hour < rc.get("after_hour", 6)):
+        print("[review] not due")
+        return 0
+    if not state.get("journal"):
+        print("[review] no journal yet")
+        return 0
+    snap = load(cfg, now=now, offline=a.offline)
+    snap.my_rid = cfg["roster_id"]
+    rep = jr.review(snap, cfg, state, today)
+    pub = ROOT / rc.get("pubkey", "review_pubkey.pem")
+    out = ROOT / rc.get("out_dir", "review_out")
+    out.mkdir(exist_ok=True)
+    (out / f"{today}.json.enc").write_bytes(jr.encrypt_report(rep, pub.read_bytes()))
+    if not QUIET and a.dry_run:
+        print(json.dumps(rep["summary"], indent=1))
+    if not a.dry_run:
+        state["reviewed"] = today
+        save_state(cfg, state)
+    kinds = {}
+    for it in rep["issues"]:
+        kinds[it["kind"]] = kinds.get(it["kind"], 0) + 1
+    print(f"[review] {rep['summary'].get('n_forecasts', 0)} forecasts graded; issues {kinds}; {time.time() - t0:.1f}s")
+    return 0
+
+
 # ---------------------------------------------------------------------------------------- main
 def main(argv=None):
     global QUIET
@@ -913,7 +949,7 @@ def main(argv=None):
 
 def _main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", choices=["pregame", "postgame", "auto"], default="auto")
+    ap.add_argument("--mode", choices=["pregame", "postgame", "auto", "review"], default="auto")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--backtest", action="store_true")
     ap.add_argument("--weeks", default="1-5")
@@ -924,6 +960,7 @@ def _main(argv=None):
     ap.add_argument("--no-imap", action="store_true", help="skip reading lock replies from Gmail")
     ap.add_argument("--quiet", action="store_true", help="CI mode: log only mode/result/timings, never league data")
     ap.add_argument("--test", action="store_true", help="test send: subject prefixed [TEST], nothing recorded in state")
+    ap.add_argument("--force", action="store_true", help="review: run even if today's review is done")
     a = ap.parse_args(argv)
     cfg = load_cfg(a.config)
     import os
@@ -955,6 +992,8 @@ def _main(argv=None):
         return 0
 
     state = load_state(cfg)
+    if a.mode == "review":
+        return run_review(cfg, state, now, a, t0)
     snap = load(cfg, now=now, offline=a.offline)
     timings["load_s"] = round(time.time() - t0, 1)
     ingest_locks(snap, cfg, a, persist=not a.dry_run)
@@ -1013,6 +1052,9 @@ def _main(argv=None):
     horizon = cfg["schedule"]["lock_batch_min"] + (cfg["schedule"]["pregame_lead_min"] if mode == "pregame" else 0)
     state.setdefault("lock_alerts", []).extend(k for k in sch.keys_to_mark(now, open_calls(snap, cfg), horizon)
                                                if k not in state["lock_alerts"])
+    if ctx.get("_journal"):
+        from optimize import journal as jr
+        jr.record(state, dict(ctx["_journal"], label=label))
     state["last_run"] = now.isoformat()
     state["last_sent"] = {"at": now.isoformat(), "mode": mode, "subject": subj}
     save_state(cfg, state)

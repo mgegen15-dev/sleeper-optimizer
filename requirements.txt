@@ -6,3 +6,4 @@ tzdata
 anthropic>=1.0
 pydantic>=2
 pytest>=8
+cryptography>=42

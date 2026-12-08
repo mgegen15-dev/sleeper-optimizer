@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "cron (= a normal scheduled run: external trigger) | auto | pregame | postgame"
+        description: "cron (= a normal scheduled run: external trigger) | auto | pregame | postgame | review"
         default: "auto"
       locked:
         description: "players you've locked, comma-separated (e.g. giannis, jerome)"
@@ -18,7 +18,7 @@ on:
         default: true
 
 permissions:
-  contents: read
+  contents: write   # only used to push the ENCRYPTED nightly review to the review-data branch
 
 # One run at a time across GitHub's schedule and the external cron trigger: a second trigger waits for the
 # first to finish (and then restores its saved state), so the same email can't be sent twice.
@@ -69,7 +69,34 @@ jobs:
         run: |
           mkdir -p state
           MODE="$MODE_IN"; [ "$MODE" = "cron" ] && MODE=auto
+          [ "$MODE" = "review" ] && exit 0      # handled by the self-review step below
           python main.py --quiet --mode "$MODE" $TEST_FLAG
+      # Nightly self-review: grades what the emails predicted/recommended against final results. Runs at most once
+      # a day (after 6 AM CT). The report holds league data, so it is encrypted to review_pubkey.pem before it leaves.
+      - name: Nightly self-review
+        if: github.event_name != 'workflow_dispatch' || github.event.inputs.mode == 'cron' || github.event.inputs.mode == 'review' || github.event.inputs.test == 'false'
+        continue-on-error: true
+        env:
+          CI: "true"
+          SLEEPER_TOKEN: ${{ secrets.SLEEPER_TOKEN }}
+          FORCE: ${{ github.event.inputs.mode == 'review' && '--force' || '' }}
+        run: python main.py --quiet --mode review $FORCE
+      - name: Publish encrypted review
+        if: hashFiles('review_out/*.enc') != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}"
+          cd "$RUNNER_TEMP"
+          git clone -q --depth 1 --branch review-data "$url" rd
+          cp "$GITHUB_WORKSPACE"/review_out/*.enc rd/
+          cd rd
+          ls -1 *.enc | sort | head -n -30 | xargs -r git rm -q
+          git add -A
+          git -c user.name=sleeper-bot -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -qm "encrypted review $(TZ=America/Chicago date +%F)"
+          git push -q origin review-data
+          echo "review published"
       - name: Save state
         if: always()
         uses: actions/cache/save@v4
