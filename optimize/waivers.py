@@ -25,6 +25,17 @@ def free_agents(snap):
             if p.get("team") and p.get("active", True) and pid not in rostered and p.get("sport", "nba") == "nba"]
 
 
+def claim_deadline(ws: dict):
+    """When a claim must be in: Sleeper's exact waiver_clears_at when we have it (it can fall later the
+    same day, e.g. 6 PM CT), else the night before the clear date."""
+    at = ws.get("clears_at")
+    if at is not None:
+        return f"{at:%a} {at:%I:%M %p}".replace(" 0", " ")
+    if ws.get("clears"):
+        return f"{ws['clears'] - timedelta(days=1):%a} 11:59 PM"
+    return None
+
+
 def waiver_status(snap, pid, cfg) -> dict:
     """Free-agent availability right now.
     - dropped within waiver_clear_days -> on waivers until drop + waiver_clear_days
@@ -36,7 +47,8 @@ def waiver_status(snap, pid, cfg) -> dict:
     # 1) Sleeper's own stored window (set when a player is dropped): authoritative when we can read it
     wc = (getattr(snap, "waiver_clears", None) or {}).get(pid)
     if wc and wc > snap.now.timestamp():
-        return {"instant": False, "until": None, "clears": _dt.fromtimestamp(wc, snap.now.tzinfo).date()}
+        at = _dt.fromtimestamp(wc, snap.now.tzinfo)
+        return {"instant": False, "until": None, "clears": at.date(), "clears_at": at}
     for t in ([] if getattr(snap, "waiver_clears", None) is not None else (snap.transactions or [])):
         created = t.get("created") or 0
         if (t.get("drops") or {}).get(pid) is not None and created >= (snap.now - timedelta(days=clear)).timestamp() * 1000:
@@ -134,7 +146,7 @@ def evaluate(snap, cfg, book, book_ros, me_week, opp_week, season, base_po, toda
         ws = waiver_status(snap, c, cfg)
         out.append(dict(add=c, drop=(None if use_ir else drop), ir_stash=(stash if use_ir else None),
                         dpwin=dpw, dplayoff=dpo, bid=bid, waivers=wait, recommend=rec, p_claim=p_claim,
-                        claim_deadline=(f"{ws['clears'] - timedelta(days=1):%a} 11:59 PM" if wait and ws.get("clears") else None),
+                        claim_deadline=claim_deadline(ws) if wait else None,
                         clears=ws["clears"].strftime("%a") if ws.get("clears") else None,
                         until=ws["until"].strftime("%I:%M %p").lstrip("0") if ws.get("until") else None,
                         add_mu=book.get(c).mu, drop_mu=book.get(drop).mu))
