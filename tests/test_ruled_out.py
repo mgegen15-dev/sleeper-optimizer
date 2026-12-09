@@ -79,3 +79,17 @@ def test_espn_out_triggers_correction():
     state = {"tonight_recs": {"date": TONIGHT, "pids": ["bg"]}}
     items = {"bg": SimpleNamespace(status="Out")}
     assert M.ruled_out_recs(snap, {}, state, items=items) == [f"bg:{TONIGHT}"]
+
+
+def test_ruled_out_occupant_kept_as_placeholder_is_labelled_ruled_out():
+    """SG occupant plays tonight but is ruled out and nobody else can play SG tonight: he stays in the slot as a
+    placeholder, and the row must say he's ruled out, not 'no game tonight' (Dec 8 2026 review)."""
+    chains = ident_chains()
+    chains[1] = [("sg", TONIGHT)]
+    snap, me, _, wdates = build(CUR, chains)
+    snap.players["sg"]["injury_status"] = "Out"
+    out = run(snap, me, PBook(p={"sg": 0.0}), wdates)
+    row = out["lineup"][1]
+    assert row["player"] == "Sam Shoot"
+    assert "ruled out" in row["note"] and "no game tonight" not in row["note"]
+    assert not any("Sam Shoot" in m for m in out["moves"])
