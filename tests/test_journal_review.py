@@ -63,3 +63,10 @@ def test_record_trims_old_entries():
     st = {"journal": [dict(at="2026-11-01T10:00:00-06:00")]}
     jr.record(st, dict(at="2026-12-05T10:00:00-06:00"))
     assert [e["at"][:10] for e in st["journal"]] == ["2026-12-05"]
+
+
+def test_known_ruled_out_placeholder_is_not_flagged_as_started_dnp():
+    st = _state()
+    st["journal"][1]["preds"]["1|2026-12-03"]["p"] = 0.0
+    rep = jr.review(_snap(), {}, st, today="2026-12-05")
+    assert "started_dnp" not in [i["kind"] for i in rep["issues"]]

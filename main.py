@@ -564,7 +564,10 @@ def build_tonight_lineup(snap, me, book, rid, wdates):
             free_shots.append(f"start {snap.pname(p)} at {sp.slot}: free shot (nobody else plays there tonight); "
                               + (f"lock him only if he beats {bar}" if bar else "don't lock him unless he has a huge night"))
         else:
-            row.update(player=(snap.pname(p) if p else "any player w/o game tonight"), note="no game tonight", lock="—")
+            out_tn = bool(p) and plays_on(p, lineup_date)      # has a game tonight but is ruled out for it
+            row.update(player=(snap.pname(p) if p else "any player w/o game tonight"), lock="—",
+                       note=(f"ruled out tonight; placeholder, nobody else can play {sp.slot} tonight" if out_tn
+                             else "no game tonight"))
         if p and p != stt.pid:
             changed.append((sp.slot, p, stt))
     for row, stt in zip(lineup, me.states):

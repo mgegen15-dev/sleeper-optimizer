@@ -143,7 +143,7 @@ def review(snap, cfg, state, today=None):
                 continue
             a = _actual(snap, pid, d)
             p = (e.get("preds") or {}).get(f"{pid}|{d}")
-            if a and not a[1] and p:
+            if a and not a[1] and p and p["p"] >= 0.5:      # p~0 = engine knew; he was only a placeholder
                 issues.append(dict(kind="started_dnp", date=d, pid=pid, name=snap.pname(pid), slot=row.get("slot"),
                                    p_play=p["p"], status=p.get("status"), email_at=e["at"], email_mode=e["mode"]))
     # 2) high-confidence DNPs / misses (any rostered player of mine)
