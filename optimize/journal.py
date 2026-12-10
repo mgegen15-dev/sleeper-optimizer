@@ -36,6 +36,7 @@ def build_entry(snap, cfg, book, me, ctx, mode, label=None):
                     preds[f"{pid}|{g.date}"] = dict(p=round(float(m.p_play), 3), mu=round(scale * float(m.R.mean()), 2),
                                                     sd=round(scale * float(m.R.std()), 2),
                                                     status=snap.players.get(pid, {}).get("injury_status"),
+                                                    proj=((getattr(book, "proj", {}) or {}).get(pid) or {}).get(g.date),
                                                     mine=r == rid, tip=g.tip.isoformat() if g.tip else None)
                 except Exception:
                     continue
@@ -104,7 +105,8 @@ def review(snap, cfg, state, today=None):
         rows.append(dict(pid=pid, name=snap.pname(pid), date=date, mine=p.get("mine"), status=p.get("status"),
                          p_play=p["p"], mu_if_play=p["mu"], sd=p.get("sd"), expected=round(exp, 2),
                          actual=fp, played=played, err=round(fp - exp, 2),
-                         z=(round((fp - p["mu"]) / p["sd"], 2) if played and p.get("sd") else None), forecast_at=at))
+                         z=(round((fp - p["mu"]) / p["sd"], 2) if played and p.get("sd") else None), forecast_at=at,
+                         tip=p.get("tip"), proj=p.get("proj")))
     played = [r for r in rows if r["played"]]
     n = len(rows)
     summary = dict(n_forecasts=n, n_played=len(played))
@@ -152,6 +154,13 @@ def review(snap, cfg, state, today=None):
             issues.append(dict(kind="confident_dnp", **{k: r[k] for k in ("date", "pid", "name", "p_play", "status")}))
         if r["mine"] and r["played"] and r["z"] is not None and abs(r["z"]) > 2.5:
             issues.append(dict(kind="big_miss", **{k: r[k] for k in ("date", "pid", "name", "mu_if_play", "actual", "z")}))
+    # 2b) forecasts that may have seen the game: tip unknown at forecast time on the game's own date, or a
+    # near-exact hit (Sleeper's projection updates live, so an in-progress game treated as not started leaks)
+    for r in rows:
+        same_day = r["forecast_at"][:10] == r["date"]
+        exact = r["played"] and r["mu_if_play"] and abs(r["actual"] - r["mu_if_play"]) <= max(0.5, 0.03 * r["mu_if_play"])
+        if same_day and (r["tip"] is None or exact):
+            issues.append(dict(kind="possible_leak", **{k: r[k] for k in ("date", "pid", "name", "mu_if_play", "actual", "tip", "proj", "forecast_at")}))
     # 3) lock calls graded in hindsight (info; decision quality needs the ex-ante sims)
     for e in j:
         for lk in e.get("locks") or []:
