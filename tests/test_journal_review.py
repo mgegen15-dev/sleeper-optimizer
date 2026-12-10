@@ -70,3 +70,20 @@ def test_known_ruled_out_placeholder_is_not_flagged_as_started_dnp():
     st["journal"][1]["preds"]["1|2026-12-03"]["p"] = 0.0
     rep = jr.review(_snap(), {}, st, today="2026-12-05")
     assert "started_dnp" not in [i["kind"] for i in rep["issues"]]
+
+
+def test_same_day_forecast_that_matches_actual_is_flagged_as_possible_leak():
+    st = _state()
+    st["journal"][0]["at"] = "2026-12-01T18:00:00-06:00"
+    st["journal"][0]["preds"]["2|2026-12-01"]["mu"] = 10.1          # actual 10.0: suspiciously exact
+    rep = jr.review(_snap(), {}, st, today="2026-12-05")
+    leaks = [i for i in rep["issues"] if i["kind"] == "possible_leak"]
+    assert [i["pid"] for i in leaks] == ["2"]
+
+
+def test_same_day_forecast_with_unknown_tip_is_flagged():
+    st = _state()
+    st["journal"][0]["at"] = "2026-12-01T18:00:00-06:00"
+    st["journal"][0]["preds"]["1|2026-12-01"]["tip"] = None
+    rep = jr.review(_snap(), {}, st, today="2026-12-05")
+    assert "1" in [i["pid"] for i in rep["issues"] if i["kind"] == "possible_leak"]
