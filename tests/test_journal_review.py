@@ -72,13 +72,13 @@ def test_known_ruled_out_placeholder_is_not_flagged_as_started_dnp():
     assert "started_dnp" not in [i["kind"] for i in rep["issues"]]
 
 
-def test_same_day_forecast_that_matches_actual_is_flagged_as_possible_leak():
+def test_near_exact_pre_tip_hit_is_not_flagged():
     st = _state()
     st["journal"][0]["at"] = "2026-12-01T18:00:00-06:00"
     st["journal"][0]["preds"]["2|2026-12-01"]["mu"] = 10.1          # actual 10.0: suspiciously exact
     rep = jr.review(_snap(), {}, st, today="2026-12-05")
     leaks = [i for i in rep["issues"] if i["kind"] == "possible_leak"]
-    assert [i["pid"] for i in leaks] == ["2"]
+    assert leaks == []                     # tip known and before the email: a close hit is just luck
 
 
 def test_same_day_forecast_with_unknown_tip_is_flagged():
