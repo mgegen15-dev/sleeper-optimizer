@@ -14,13 +14,13 @@ import math
 
 def sleeper_style_pwin(snap, cfg, n=10000):
     from data.news import game_model  # noqa: F401  (book without news -> plain per-game projections)
-    from model.distributions import ModelBook
+    from model.distributions import ModelBook, completed_logs
     from optimize.montecarlo import Draws, p_win, solve_team
     c = copy.deepcopy(cfg)
     c["model"]["blend_weights"] = {"recency": 1e-4, "season": 1e-4, "projection": 1.0}
     c["model"]["injury_play_prob"] = {k: 1.0 for k in c["model"]["injury_play_prob"]}
     wd = {g.date for gs in snap.team_games.values() for g in gs if g.week == snap.week}
-    book = ModelBook(snap.logs, snap.players, snap.proj, c, proj_dates=wd)
+    book = ModelBook(completed_logs(snap.logs, snap.team_games), snap.players, snap.proj, c, proj_dates=wd)
     dr = Draws(book, n, c["sims"]["seed"] + 101)
     rid = cfg["roster_id"]
     opp = solve_team(snap, snap.opponent_rid(rid), book, dr)

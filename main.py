@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
 from data.loader import load  # noqa: E402
-from model.distributions import ModelBook  # noqa: E402
+from model.distributions import ModelBook, completed_logs  # noqa: E402
 from optimize import backtest as bt  # noqa: E402
 from optimize import trades as tr  # noqa: E402
 from optimize import waivers as wv  # noqa: E402
@@ -78,7 +78,7 @@ def analyse(snap, cfg, mode, timings, state=None):
     snap.my_rid = rid               # lock.infer_slots needs to know which roster is ours
     W = snap.week
     wdates = {g.date for gs in snap.team_games.values() for g in gs if g.week == W}
-    book = ModelBook(snap.logs, snap.players, snap.proj, cfg, proj_dates=wdates)
+    book = ModelBook(completed_logs(snap.logs, snap.team_games), snap.players, snap.proj, cfg, proj_dates=wdates)
     from data import news as nw
     from data.sleeper import SleeperClient
     news_client = SleeperClient(cfg["cache_dir"], cfg["http"]["timeout_s"], cfg["http"]["retries"], offline=getattr(snap, "offline", False))
@@ -120,7 +120,7 @@ def analyse(snap, cfg, mode, timings, state=None):
     from optimize import alternatives as alt
     considered, swap_checks = [], []
     try:
-        book_ros_alt = ModelBook(snap.logs, snap.players, snap.proj, cfg, proj_dates=wdates, ros=True)
+        book_ros_alt = ModelBook(completed_logs(snap.logs, snap.team_games), snap.players, snap.proj, cfg, proj_dates=wdates, ros=True)
         vals = {str(p): tr.player_week_value(book_ros_alt, snap, str(p)) for p in snap.roster(rid)["players"]}
         considered = alt.evaluate(snap, cfg, book, me, opp.totals, draws, vals)
         swap_checks = sc.check_swaps(considered, opp.totals)
@@ -178,7 +178,7 @@ def analyse(snap, cfg, mode, timings, state=None):
     if mode == "pregame":
         try:
             t = time.time()
-            book_ros = ModelBook(snap.logs, snap.players, snap.proj, cfg, proj_dates=wdates, ros=True)
+            book_ros = ModelBook(completed_logs(snap.logs, snap.team_games), snap.players, snap.proj, cfg, proj_dates=wdates, ros=True)
             wt = {k: v.totals for k, v in teams.items()}
             full = SeasonSim(snap, cfg, book_ros, wt, sims["n_season"], sims["seed"])
             base = full.run()[0]

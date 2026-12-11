@@ -70,6 +70,16 @@ def play_prob(status: str | None, table: dict) -> float:
     return table.get(status, table.get(status.capitalize(), table["healthy"]))
 
 
+def completed_logs(logs: dict, team_games: dict) -> dict:
+    """Logs without partial stat lines from games still in progress. A live line (say 6 FP at halftime) would
+    otherwise count as a finished game: the newest, highest-weight point in the recency mean, and a fake
+    low-outlier in the outcome shape."""
+    live = {(g.team, g.date) for gl in team_games.values() for g in gl if g.started and not g.final}
+    if not live:
+        return logs
+    return {pid: [g for g in gl if (g.team, g.date) not in live] for pid, gl in logs.items()}
+
+
 class ModelBook:
     """Builds and caches PlayerModels for a given information cutoff."""
 
