@@ -154,12 +154,10 @@ def review(snap, cfg, state, today=None):
             issues.append(dict(kind="confident_dnp", **{k: r[k] for k in ("date", "pid", "name", "p_play", "status")}))
         if r["mine"] and r["played"] and r["z"] is not None and abs(r["z"]) > 2.5:
             issues.append(dict(kind="big_miss", **{k: r[k] for k in ("date", "pid", "name", "mu_if_play", "actual", "z")}))
-    # 2b) forecasts that may have seen the game: tip unknown at forecast time on the game's own date, or a
-    # near-exact hit (Sleeper's projection updates live, so an in-progress game treated as not started leaks)
+    # 2b) forecasts that may have seen the game: same-day forecast with no known tip (can't prove it was pre-tip).
+    # (A near-exact-hit rule was tried Dec 10 and dropped: 4/33 hits within 3% on Dec 10 is what chance gives.)
     for r in rows:
-        same_day = r["forecast_at"][:10] == r["date"]
-        exact = r["played"] and r["mu_if_play"] and abs(r["actual"] - r["mu_if_play"]) <= max(0.5, 0.03 * r["mu_if_play"])
-        if same_day and (r["tip"] is None or exact):
+        if r["forecast_at"][:10] == r["date"] and r["tip"] is None:
             issues.append(dict(kind="possible_leak", **{k: r[k] for k in ("date", "pid", "name", "mu_if_play", "actual", "tip", "proj", "forecast_at")}))
     # 3) lock calls graded in hindsight (info; decision quality needs the ex-ante sims)
     for e in j:
