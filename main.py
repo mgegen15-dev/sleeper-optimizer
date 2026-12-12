@@ -308,6 +308,15 @@ def analyse(snap, cfg, mode, timings, state=None):
     except Exception as e:
         ctx["conditional"] = []
         snap.failures.append(f"Conditional-swap check failed ({type(e).__name__})")
+    from optimize import ir as irw        # IR watch: activation needed / close to returning / open IR slot
+    try:
+        for c in irw.ir_actions(snap, rid):
+            if c["kind"] == "activate":
+                ctx.setdefault("move_cards", []).insert(0, dict(text=c["text"], dpwin=None, also_text=c["also_text"]))
+            else:
+                ctx["assumptions"].insert(0, f"IR: {c['text']}. {c['also_text']}")
+    except Exception as e:
+        snap.failures.append(f"IR watch failed ({type(e).__name__})")
     attach_alternatives(ctx, considered, snap)
     timings["selfcheck"] = sc.counts(dec_checks, swap_checks)
     today_s = snap.now.date().isoformat()
@@ -719,8 +728,11 @@ def build_view(snap, cfg, mode, me, book, locks, moves, in_lineup, lineup_date, 
             continue
         name = snap.pname(pid)
         if pid in reserve:
-            inj = snap.players.get(pid, {}).get("injury_status") or "IR"
-            rows.append(dict(group="IR", slot="IR", name=name, pill="BENCH", pts=None, reason=f"{inj}."))
+            from optimize.ir import allowed_statuses
+            st_ = snap.players.get(pid, {}).get("injury_status")
+            ok = bool(st_ and allowed_statuses((getattr(snap, "league", None) or {}).get("settings", {})).get(st_))
+            rows.append(dict(group="IR", slot="IR", name=name, pill="BENCH", pts=None,
+                             reason=(f"{st_}." if ok else f"{st_ or 'Healthy'}: no longer IR-eligible, activate him.")))
             continue
         g = nxt(pid)
         starts = pid in in_lineup
@@ -917,6 +929,14 @@ def run_review(cfg, state, now, a, t0):
     snap = load(cfg, now=now, offline=a.offline)
     snap.my_rid = cfg["roster_id"]
     rep = jr.review(snap, cfg, state, today)
+    from optimize import ir as irw
+    try:
+        rep["ir"] = irw.ir_status(snap, cfg["roster_id"])
+        rep["ir_actions"] = irw.ir_actions(snap, cfg["roster_id"])
+        rep["roster"] = [dict(pid=str(p), name=snap.pname(str(p)), status=snap.players.get(str(p), {}).get("injury_status"))
+                         for p in snap.roster(cfg["roster_id"])["players"]]
+    except Exception as e:
+        rep["ir_error"] = type(e).__name__
     pub = ROOT / rc.get("pubkey", "review_pubkey.pem")
     out = ROOT / rc.get("out_dir", "review_out")
     out.mkdir(exist_ok=True)
