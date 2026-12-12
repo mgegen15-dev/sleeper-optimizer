@@ -87,3 +87,29 @@ def test_same_day_forecast_with_unknown_tip_is_flagged():
     st["journal"][0]["preds"]["1|2026-12-01"]["tip"] = None
     rep = jr.review(_snap(), {}, st, today="2026-12-05")
     assert "1" in [i["pid"] for i in rep["issues"] if i["kind"] == "possible_leak"]
+
+
+def _bucket_state(n, p, played_every):
+    preds, logs = {}, {}
+    games = {"AAA": []}
+    for i in range(n):
+        d = f"2026-11-{(i % 28) + 1:02d}"
+        pid = f"x{i}"
+        preds[f"{pid}|{d}"] = dict(p=p, mu=20.0, sd=8.0, status="GTD", mine=True, tip=f"{d}T19:00:00-06:00")
+        if i % played_every == 0:
+            logs[pid] = [GameLog(pid, d, 7, "AAA", "BBB", 20.0)]
+        else:
+            logs[pid] = [GameLog(pid, "2026-12-04", 7, "AAA", "BBB", 20.0)]   # later log => DNP on d
+    snap = _snap()
+    snap.players = {f"x{i}": {"team": "AAA"} for i in range(n)}
+    snap.logs = logs
+    st = {"journal": [dict(at="2026-11-01T10:00:00-06:00", mode="pregame", week=7, lineup_date=None, lineup=[], locks=[], preds=preds)]}
+    return snap, st
+
+
+def test_calibration_drift_flagged_only_with_enough_evidence():
+    snap, st = _bucket_state(30, 0.45, 1)          # predicted 45% to play, all 30 played
+    kinds = [i for i in jr.review(snap, {}, st, today="2026-12-05")["issues"] if i["kind"] == "calibration_drift"]
+    assert kinds and kinds[0]["status"] == "gtd"
+    snap, st = _bucket_state(6, 0.45, 1)           # same miss on 6 games: noise, no flag
+    assert not [i for i in jr.review(snap, {}, st, today="2026-12-05")["issues"] if i["kind"] == "calibration_drift"]

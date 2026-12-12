@@ -134,6 +134,13 @@ def review(snap, cfg, state, today=None):
                             for b, x in buckets.items()}
 
     issues = []
+    # 0) P(play) calibration drift per injury tag: only once a bucket has enough games to tell from noise
+    for b, x in summary["by_status"].items():
+        n, pr, ar = x["n"], x["pred_rate"], x["played_rate"]
+        se = max(1e-9, (pr * (1 - pr) / n) ** 0.5)
+        if n >= 20 and abs(ar - pr) > 0.10 and abs(ar - pr) / se > 2.5:
+            issues.append(dict(kind="calibration_drift", status=b, n=n, pred_rate=pr, played_rate=ar,
+                               z=round((ar - pr) / se, 2)))
     # 1) recommended starters (tonight's lineup) who didn't play
     for e in j:
         d = e.get("lineup_date")
