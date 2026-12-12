@@ -53,7 +53,8 @@ def build_entry(snap, cfg, book, me, ctx, mode, label=None):
                 lineup=lineup, moves=list(ctx.get("moves") or []), locks=locks,
                 waivers=[dict(add=w.get("add"), drop=w.get("drop"), dpwin=w.get("dpwin"))
                          for w in (ctx.get("waivers") or []) if w.get("recommend")],
-                failures=list(getattr(snap, "failures", []) or []), preds=preds)
+                failures=list(getattr(snap, "failures", []) or []), preds=preds,
+                contradictions=list(ctx.get("contradictions") or []), reconciled=list(ctx.get("reconciled") or []))
 
 
 def record(state, entry):
@@ -141,6 +142,10 @@ def review(snap, cfg, state, today=None):
         if n >= 20 and abs(ar - pr) > 0.10 and abs(ar - pr) / se > 2.5:
             issues.append(dict(kind="calibration_drift", status=b, n=n, pred_rate=pr, played_rate=ar,
                                z=round((ar - pr) / se, 2)))
+    # 0b) any sent email that contradicted itself (should be zero: the send-time check runs on every email)
+    for e in j:
+        for c in e.get("contradictions") or []:
+            issues.append(dict(kind="contradiction", email_at=e["at"], email_mode=e["mode"], detail=c))
     # 1) recommended starters (tonight's lineup) who didn't play
     for e in j:
         d = e.get("lineup_date")

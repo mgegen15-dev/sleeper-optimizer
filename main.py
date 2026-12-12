@@ -298,11 +298,14 @@ def analyse(snap, cfg, mode, timings, state=None):
             b = w["best_fa"]
             ctx.setdefault("move_cards", []).append(dict(
                 text=f"Pull {row['name']} now: pick up {b['name']} (instant until his {b['tip']} tip) for {b['drop']} and start him",
-                dpwin=-b["keep_minus"], also_text=row["why_not_pull"]))
+                dpwin=-b["keep_minus"], also_text=row["why_not_pull"],
+                kind="pull_fa", out=row["name"], **{"in": b["name"]}, drop=b["drop"], tip=b["tip"], game=""))
         if w["pull_better"] and w["replacement"]:
             ctx.setdefault("move_cards", []).append(dict(
                 text=f"Pull {row['name']} now for {w['replacement']['name']} ({w['replacement']['tip']})",
-                dpwin=-w["keep_minus_pull"], also_text=row["why_not_pull"]))
+                dpwin=-w["keep_minus_pull"], also_text=row["why_not_pull"],
+                kind="pull_bench", out=row["name"], **{"in": w["replacement"]["name"]}, drop=None,
+                tip=w["replacement"]["tip"], game=""))
     try:
         ctx["conditional"] = alt.conditional_swaps(snap, cfg, book, me, opp.totals, sims["seed"], sims["n_week"])
     except Exception as e:
@@ -354,6 +357,16 @@ def analyse(snap, cfg, mode, timings, state=None):
             card["proof"] = (f"pick {hit['pick_pwin'] * 100:.1f}% vs {hit['best']} {hit['best_pwin'] * 100:.1f}% "
                              f"({hit['diff'] * 100:+.1f} ± {hit['se'] * 100:.1f}{', tie' if hit['tie'] else ''})"
                              + (f" · self-check: {hit['best']} is better beyond noise, start him instead" if hit["overturned"] else ""))
+    from optimize import consistency as cons   # one email, one plan: reconcile to tonight's lineup, then check
+    try:
+        ctx["reconciled"] = cons.reconcile(ctx, bar_pp=cfg.get("waivers", {}).get("drop_threshold_pwin_pp", 3.0))
+        ctx["contradictions"] = cons.contradictions(ctx)
+        if ctx["contradictions"]:
+            ctx["assumptions"].insert(0, "CHECK FAILED, conflicting instructions: " + "; ".join(ctx["contradictions"])
+                                      + ". Follow TONIGHT'S LINEUP.")
+            snap.failures.append(f"Consistency check: {len(ctx['contradictions'])} conflict(s)")
+    except Exception as e:
+        snap.failures.append(f"Consistency check failed ({type(e).__name__})")
     from optimize import journal as jr     # what this email predicted/recommended, graded by --mode review later
     try:
         ctx["_journal"] = jr.build_entry(snap, cfg, book, me, ctx, mode)
@@ -723,6 +736,14 @@ def build_view(snap, cfg, mode, me, book, locks, moves, in_lineup, lineup_date, 
         rows.append(dict(group="OPEN", slot=s.slot, name=name, pill="RIDE", pts=(live_now if s.in_progress is not None else s.x),
                          reason=(f"Playing now: {live_now:.1f} so far." if s.in_progress is not None and live_now is not None else
                                  (f"Next game {clock(g, today)}." if g else "No games left; his score stands if he stays in."))))
+    slot_of = {sp.index: sp.slot for sp in me.plan.slots}
+    for row_ in rows:
+        pid_ = next((s_.pid for s_ in me.states if s_.pid and snap.pname(s_.pid) == row_["name"]), None)
+        nxt_ = next(((d_, k_) for d_, a_ in sorted(me.plan.day_assign.items()) if d_ > lineup_date
+                     for k_, p_ in a_.items() if p_ == pid_), None) if pid_ else None
+        if nxt_:
+            g_ = next((x for x in snap.week_games(snap.players.get(pid_, {}).get("team")) if x.date == nxt_[0]), None)
+            row_["back_in"] = f"{slot_of.get(nxt_[1], '?')} for his {clock(g_, today) if g_ else nxt_[0]} game"
     for pid in map(str, r["players"]):
         if pid in starters:
             continue
@@ -775,19 +796,28 @@ def build_view(snap, cfg, mode, me, book, locks, moves, in_lineup, lineup_date, 
             if d.choice == "ride" and snap.pname(d.pid) == name:
                 return callmap.get(name, {}).get("dpwin")
         return None
+    bench_by_name = {_re.match(r"bench (.+?)(:| tonight|$)", b).group(1): b for b in benches}
+    lineup_rows_ = ctx.get("lineup") or []
+    in_tn = {r_["player"] for r_ in lineup_rows_}
     for st_m in starts:
         mm = _re.match(r"start (.+?) at (\w+)(?:: (.*))?$", st_m)
         x, slot, extra = mm.group(1), mm.group(2), mm.group(3)
+        # pair by SLOT: the player tonight's lineup displaces from this seat (not whichever bench line came first)
+        lr = next((r_ for r_ in lineup_rows_ if r_["slot"] == slot and r_["player"] == x), None)
+        y = lr.get("was") if lr else None
+        y = y if y and y not in in_tn else None
         if extra:
-            move_cards.append(dict(text=f"Move {x} into {slot}: {extra}", dpwin=None))
+            move_cards.append(dict(text=f"Move {x} into {slot}" + (f", {y} to bench" if y else "") + f": {extra}", dpwin=None))
+            bench_by_name.pop(y, None)
             continue
-        if benches:
-            bm = benches.pop(0)
-            y = _re.match(r"bench (.+?)(:| tonight|$)", bm).group(1)
-            cost = bm.split("forfeits his ")[1] if "forfeits his " in bm else None
-            move_cards.append(dict(text=f"Move {x} into {slot}, {y} to bench" + (f" (forfeits his {cost})" if cost else ""), dpwin=pp_for(y)))
+        if y:
+            bm = bench_by_name.pop(y, None)
+            cost = bm.split("forfeits his ")[1] if bm and "forfeits his " in bm else None
+            move_cards.append(dict(text=f"Move {x} into {slot}, {y} to bench"
+                                   + (f" (forfeits his {cost})" if cost else " (no score to lose)"), dpwin=pp_for(y)))
         else:
             move_cards.append(dict(text=f"Move {x} into {slot}", dpwin=None))
+    benches = list(bench_by_name.values())
     for m in benches + others:
         move_cards.append(dict(text=m[0].upper() + m[1:], dpwin=None))
     return dict(mode=mode, players=rows, do_now=do_now, move_cards=move_cards, dont=dont[:3], news=news,

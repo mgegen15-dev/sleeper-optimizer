@@ -113,3 +113,10 @@ def test_calibration_drift_flagged_only_with_enough_evidence():
     assert kinds and kinds[0]["status"] == "gtd"
     snap, st = _bucket_state(6, 0.45, 1)           # same miss on 6 games: noise, no flag
     assert not [i for i in jr.review(snap, {}, st, today="2026-12-05")["issues"] if i["kind"] == "calibration_drift"]
+
+
+def test_sent_email_with_contradiction_becomes_review_issue():
+    st = _state()
+    st["journal"][0]["contradictions"] = ["P1: told both to stay in and to come out"]
+    rep = jr.review(_snap(), {}, st, today="2026-12-05")
+    assert [i["detail"] for i in rep["issues"] if i["kind"] == "contradiction"] == ["P1: told both to stay in and to come out"]

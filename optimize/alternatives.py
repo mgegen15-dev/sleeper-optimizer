@@ -248,9 +248,13 @@ def why_not_pull(snap, cfg, book, me, opp_totals, draws):
     choices = {d.slot_index: d.choice for d in me.decisions}
     keep = me.totals
     out = {}
+    lock_now = {d.pid for d in me.decisions if d.choice == "lock"}
+    planned = {p for a in me.plan.day_assign.values() for p in a.values()}
     for s in inp["states"]:
-        if not s.pid or s.locked or s.index in inp["frozen"]:
+        if not s.pid or s.locked or s.index in inp["frozen"] or s.pid in lock_now:
             continue
+        if s.x is None and s.in_progress is None:
+            continue        # no score and not playing now: sitting him is free; the planner already decides his seat
         inp2 = dict(inp)
         inp2["pool"] = [p for p in inp["pool"] if p != s.pid]
         inp2["games"] = {p: gl for p, gl in inp["games"].items() if p != s.pid}
@@ -265,7 +269,8 @@ def why_not_pull(snap, cfg, book, me, opp_totals, draws):
         live = (getattr(snap, "live_points", None) or {}).get(s.pid)
         cur = s.x if s.x is not None else (live if s.in_progress is not None else None)
         rep = None
-        if nxt:
+        starters_now = {x.pid for x in inp["states"] if x.pid}
+        if nxt and nxt.pid not in starters_now:     # never name a current starter as the bench replacement
             m, f = game_model(book, nxt.pid, nxt.game)
             rep = dict(name=snap.pname(nxt.pid), tip=nxt.game.tip.strftime("%I:%M %p").lstrip("0") if nxt.game.tip else nxt.game.date,
                        day=nxt.game.date, e=m.expected(f))
@@ -275,7 +280,9 @@ def why_not_pull(snap, cfg, book, me, opp_totals, draws):
         r_ = snap.roster(rid)
         reserve_ = set(r_.get("reserve") or [])
         starters_ = {x.pid for x in inp["states"] if x.pid}
-        droppable = [p for p in map(str, r_["players"]) if p not in reserve_ and p not in starters_]
+        # drop the least valuable bench player the plan doesn't use this week (not roster order)
+        droppable = sorted((p for p in map(str, r_["players"]) if p not in reserve_ and p not in starters_ and p not in planned),
+                           key=lambda p: book.get(p).mu * book.get(p).p_play)
         best_fa = None
         fa_pool = []
         for p in free_agents(snap):
