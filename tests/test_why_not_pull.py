@@ -17,8 +17,12 @@ def test_why_not_pull_for_each_open_starter():
     opp = solve_team(snap, 8, book, dr)
     me = solve_team(snap, 10, book, dr, vs=opp.totals)
     w = alt.why_not_pull(snap, CFG, book, me, opp.totals, dr)
-    open_pids = {s.pid for s in me.states if s.pid and not s.locked and s.index not in me.inputs["frozen"]}
+    lock_now = {d.pid for d in me.decisions if d.choice == "lock"}
+    open_pids = {s.pid for s in me.states if s.pid and not s.locked and s.index not in me.inputs["frozen"]
+                 and s.pid not in lock_now and (s.x is not None or s.in_progress is not None)}
     assert open_pids and set(w) == open_pids
+    # a starter with no score who isn't playing gets no "why not pull" at all: sitting him is free (Dec 12 2026)
+    assert all(s.pid not in w for s in me.states if s.pid and s.x is None and s.in_progress is None)
     for v in w.values():
         assert "keep_minus_pull" in v and v["se"] >= 0
     txt = M.why_not_pull_text("Payton Pritchard", dict(current=18.0, in_progress=True, keep_minus_pull=0.05, se=0.002,
