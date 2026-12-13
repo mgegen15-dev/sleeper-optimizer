@@ -255,10 +255,7 @@ def why_not_pull(snap, cfg, book, me, opp_totals, draws):
             continue
         if s.x is None and s.in_progress is None:
             continue        # no score and not playing now: sitting him is free; the planner already decides his seat
-        inp2 = dict(inp)
-        inp2["pool"] = [p for p in inp["pool"] if p != s.pid]
-        inp2["games"] = {p: gl for p, gl in inp["games"].items() if p != s.pid}
-        inp2["pinned"] = {k: v for k, v in inp["pinned"].items() if k[0] != s.pid}
+        inp2 = _pulled(inp, s.pid)
         inp2["options"] = {k: v for k, v in inp["options"].items() if k != s.index}
         inp2["states"] = [x if x.index != s.index else _no_option(x) for x in inp["states"]]
         ch = {k: v for k, v in choices.items() if k != s.index}
@@ -298,10 +295,8 @@ def why_not_pull(snap, cfg, book, me, opp_totals, draws):
                 break
             drop = droppable[0]
             roster = [x for x in map(str, r_["players"]) if x != drop] + [p]
-            inp3 = team_inputs(snap, rid, roster_override=roster)
-            inp3["pool"] = [x for x in inp3["pool"] if x != s.pid]
-            inp3["games"] = {k: v for k, v in inp3["games"].items() if k != s.pid}
-            inp3["pinned"] = {**{k: v for k, v in inp3["pinned"].items() if k[0] != s.pid}, (p, g_.date): s.index}
+            inp3 = _pulled(team_inputs(snap, rid, roster_override=roster), s.pid)
+            inp3["pinned"] = {**inp3["pinned"], (p, g_.date): s.index}
             inp3["options"] = {k: v for k, v in inp3["options"].items() if k != s.index}
             inp3["states"] = [x if x.index != s.index else _no_option(x) for x in inp3["states"]]
             t3 = simulate_plan(build_plan(book, inp3, ch), draws)
@@ -312,6 +307,15 @@ def why_not_pull(snap, cfg, book, me, opp_totals, draws):
         out[s.pid] = dict(keep_minus_pull=d, se=se, current=cur, in_progress=s.in_progress is not None,
                           replacement=rep, pull_better=beats(-d, se), best_fa=best_fa,
                           fa_better=bool(best_fa and beats(-best_fa["keep_minus"], best_fa["se"])))
+    return out
+
+
+def _pulled(inp, pid):
+    """Inputs after benching `pid` right now: he loses his current score (caller drops his option) and the
+    game in progress, but stays on the roster, so his later games this week can still be planned."""
+    out = dict(inp)
+    out["games"] = {p: (gl if p != pid else [g for g in gl if not g.started]) for p, gl in inp["games"].items()}
+    out["pinned"] = {k: v for k, v in inp["pinned"].items() if k[0] != pid}
     return out
 
 
