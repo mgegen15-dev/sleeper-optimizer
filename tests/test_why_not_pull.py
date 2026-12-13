@@ -44,3 +44,22 @@ def test_live_game_draws_start_from_current_points():
     g = Game("x", "2026-11-27", 6, "MIA", "XXX", True, started=True, final=False, remaining=0.25)
     d = Draws(book, 2000, 1, live={"1380": 40.0}).get("1380", g)
     assert d.min() >= 40.0 and d.mean() < 40.0 + 0.4 * book.get("1380").mu
+
+
+def test_pull_keeps_later_games_and_forfeits_only_now():
+    """Dec 13 2026 (Fable open item): pulling a starter used to delete him from the whole week, so
+    'why not pull' over-stated the cost of benching a player who still plays again later. Benching forfeits
+    his current score and the game in progress, nothing else: he can re-enter for his later games."""
+    from types import SimpleNamespace as NS
+    g0 = NS(date="2026-12-12", started=True)    # his game in progress tonight
+    g1 = NS(date="2026-12-14", started=False)   # and one later this week
+    o1 = NS(date="2026-12-13", started=False)
+    pid = "p1"
+    inp = dict(pool=["p1", "p2"], games={"p1": [g0, g1], "p2": [o1]}, pinned={("p1", g0.date): 0, ("p2", o1.date): 1},
+               options={0: ("p1", 20.0)})
+    out = alt._pulled(inp, pid)
+    assert pid in out["pool"]
+    assert g0 not in out["games"][pid] and g1 in out["games"][pid]
+    assert not any(k[0] == pid for k in out["pinned"]) and out["pinned"][("p2", o1.date)] == 1
+    assert inp["games"][pid] == [g0, g1] and ("p1", g0.date) in inp["pinned"]       # input untouched
+    assert out["games"]["p2"] == [o1]
