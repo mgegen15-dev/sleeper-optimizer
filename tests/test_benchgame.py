@@ -102,3 +102,24 @@ def test_sleeper_waiver_window_is_authoritative():
     assert not ws["instant"] and str(ws["clears"]) == "2026-11-29"
     ws2 = waiver_status(snap, "2065", {})                 # Kenrich-like: expired window, game not started -> instant until tip
     assert ws2["instant"] and ws2["until"].hour == 20
+
+
+def test_matchup_consensus_per_team_when_copies_all_differ(tmp_path):
+    """Dec 14 2026 review: 'no majority and no stable copy; numbers may be off' kept appearing. The flapping
+    hits one team per copy, so whole copies rarely match but each team's entry does."""
+    from data.sleeper import SleeperClient
+    c = SleeperClient(tmp_path)
+    (tmp_path / "matchups").mkdir()
+    a = [(10, 1), (99, 1), (10, 1), (10, 7), (10, 1)]       # team 1 / team 2 points per copy: every copy differs
+    b = [(5, 2), (5, 2), (5, 8), (5, 2), (6, 2)]
+    versions = iter([[{"roster_id": 1, "points": x[0] + y[0]}, {"roster_id": 2, "points": x[1] + y[1]}]
+                     for x, y in zip(a, b)])
+    c.get = lambda url, fname, max_age_h=0: next(versions)
+    d = c.matchups_consensus("L", 6)
+    assert {m["roster_id"]: m["points"] for m in d} == {1: 15, 2: 3}
+    assert "each team's majority" in c.failures[-1] and "may be off" not in c.failures[-1]
+    assert (tmp_path / "matchups/week_6_stable.json").exists()
+    # one team with no majority -> falls back exactly as before
+    versions = iter([[{"roster_id": 1, "points": p}, {"roster_id": 2, "points": 0}] for p in (1, 2, 3, 1, 4)])
+    c.get = lambda url, fname, max_age_h=0: next(versions)
+    assert c.matchups_consensus("L", 7) and "no majority" in c.failures[-1]
