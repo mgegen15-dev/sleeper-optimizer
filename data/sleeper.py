@@ -90,6 +90,13 @@ class SleeperClient:
             return self.matchups(lid, week)
         best, cnt = collections.Counter(seen).most_common(1)[0]
         if cnt * 2 <= len(seen):
+            merged = _per_team_majority([json.loads(v) for v in seen])
+            if merged is not None:     # versions disagree on different teams, but every team has a clear majority
+                stable.write_text(json.dumps(merged), encoding="utf-8")
+                self.failures.append(f"matchups week {week}: {len(set(seen))} versions in {len(seen)} requests; "
+                                     f"no full-copy majority, used each team's majority entry")
+                (self.cache / f"matchups/week_{week}.json").write_text(json.dumps(merged), encoding="utf-8")
+                return merged
             self.__dict__.setdefault("unstable_weeks", set()).add(int(week))
         if cnt * 2 > len(seen):
             data = json.loads(best)
@@ -131,3 +138,21 @@ class SleeperClient:
     # -------------------------------------------------------------- ESPN (tip times + live status)
     def espn_scoreboard(self, date_iso: str, max_age_h: float | None = 0):
         return self.get(f"{ESPN}?dates={date_iso.replace('-', '')}", f"espn/scoreboard_{date_iso}.json", max_age_h)
+
+
+def _per_team_majority(versions):
+    """Sleeper's flapping usually touches one team's entry at a time, so five full copies can all differ
+    while each team's own entry agrees in most of them. Take each roster's strict-majority entry; None if
+    any roster lacks one (or the versions don't list the same rosters)."""
+    import collections
+    ids = [sorted(m["roster_id"] for m in v) for v in versions]
+    if any(i != ids[0] for i in ids):
+        return None
+    out = []
+    for rid in ids[0]:
+        c = collections.Counter(json.dumps(next(m for m in v if m["roster_id"] == rid), sort_keys=True) for v in versions)
+        entry, n = c.most_common(1)[0]
+        if n * 2 <= len(versions):
+            return None
+        out.append(json.loads(entry))
+    return out
