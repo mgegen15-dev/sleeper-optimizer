@@ -212,6 +212,39 @@ def apply(snap, cfg, client, book) -> list[str]:
         return [f"ESPN injuries feed could not be applied ({type(e).__name__}); using Sleeper status only"]
 
 
+def out_but_projected(book, adj, date, p, pj, pid=None):
+    """Sleeper lists him Out, yet Sleeper's own projection for TONIGHT's game is a real number of points: the
+    two disagree, so one is stale. Treat it as a long shot that can still be seated with a check-before-tip line
+    (config), not a certain DNP. Dec 14 2026: a starter listed Out with a 26-pt projection at 5 PM played and
+    scored 38; every Out with no projection sat. Only today's game, only Sleeper status exactly "Out" (never
+    Sus/IR/NA), and any other source saying out wins: an ESPN Out, a keyword rule or AI call <= 0.15 that date."""
+    mc = getattr(book, "mc", None) or {}
+    cp, lo = mc.get("out_but_projected_p"), mc.get("out_but_projected_min_pts", 5.0)
+    if cp is None or pj is None or pj < lo or p > 0.05 or date != getattr(book, "today", None):
+        return p
+    if pid is None or not hasattr(book, "status") or book.status(pid) != "Out":
+        return p
+    if adj is not None:
+        if adj.source == "espn" and (adj.status or "").lower() == "out":
+            return p
+        if (adj.per_date.get(date) or {}).get("p", 1.0) <= 0.15:
+            return p
+    return max(p, cp)
+
+
+def is_status_conflict(book, pid, game) -> bool:
+    pj = ((getattr(book, "proj", {}) or {}).get(pid) or {}).get(game.date)
+    if pj is None:
+        return False
+    m = book.get(pid)
+    base = getattr(m, "p_play", None)
+    if base is None:
+        return False
+    adj = (getattr(book, "news", None) or {}).get(pid)
+    p0 = adj.params(game.date, base)[0] if adj is not None else base
+    return p0 <= 0.05 and out_but_projected(book, adj, game.date, p0, pj, pid) > p0
+
+
 def game_model(book, pid, game):
     """(PlayerModel for that specific game, opponent factor).
     Mean = history blend re-weighted with THAT game's Sleeper projection (not the week's average),
@@ -226,6 +259,7 @@ def game_model(book, pid, game):
         mu = pj if h is None else (parts["w_hist"] * h + parts["w_proj"] * pj) / (parts["w_hist"] + parts["w_proj"])
     adj = getattr(book, "news", {}).get(pid)
     p, mult = (adj.params(game.date, m.p_play) if adj is not None else (m.p_play, 1.0))
+    p = out_but_projected(book, adj, game.date, p, pj, pid)
     if p == m.p_play and mult == 1.0 and abs(mu - m.mu) < 1e-9:
         return m, fac
     key = (pid, game.date)

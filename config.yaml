@@ -22,6 +22,8 @@ model:
   opp_adjust_shrink_games: 25 # pseudo-games of "average opponent" added before computing the factor
   residual_samples: 400       # size of each player's outcome sample
   fallback_cv: 0.35           # shape used when a player has no history at all (gamma, this CV)
+  out_but_projected_p: 0.3      # Sleeper lists him Out but still projects him TONIGHT (n=1 evidence, Dec 14): long shot, check before tip
+  out_but_projected_min_pts: 5.0
   # P(play) for THIS WEEK's games by Sleeper injury_status (missing status -> healthy)
   injury_play_prob:
     healthy: 0.97
