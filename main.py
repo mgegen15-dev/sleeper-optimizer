@@ -79,6 +79,7 @@ def analyse(snap, cfg, mode, timings, state=None):
     W = snap.week
     wdates = {g.date for gs in snap.team_games.values() for g in gs if g.week == W}
     book = ModelBook(completed_logs(snap.logs, snap.team_games), snap.players, snap.proj, cfg, proj_dates=wdates)
+    book.today = snap.now.date().isoformat()      # "Out but still projected" only applies to tonight's game
     from data import news as nw
     from data.sleeper import SleeperClient
     news_client = SleeperClient(cfg["cache_dir"], cfg["http"]["timeout_s"], cfg["http"]["retries"], offline=getattr(snap, "offline", False))
@@ -218,7 +219,8 @@ def analyse(snap, cfg, mode, timings, state=None):
     inj = [f"{snap.pname(s)} {snap.players[s].get('injury_status')}" for s in snap.roster(rid)["players"]
            if snap.players.get(s, {}).get("injury_status") and s not in (snap.roster(rid).get("reserve") or [])]
     assumptions += [
-        f"P(play): healthy {ip['healthy']}, Questionable/GTD/DTD {ip['GTD']}, Doubtful {ip['Doubtful']}, Out/Sus 0. DNP = 0 pts.",
+        f"P(play): healthy {ip['healthy']}, Questionable/GTD/DTD {ip['GTD']}, Doubtful {ip['Doubtful']}, Out/Sus 0 "
+        f"(Out but still projected by Sleeper for tonight: {cfg['model'].get('out_but_projected_p', 0)}, check before tip). DNP = 0 pts.",
         "My active players with an injury tag: " + (", ".join(inj) if inj else "none"),
         ("Locks read from Sleeper (matchup_legs.starters_games, read-only)." if snap.api_locks is not None else
          "Locks are inferred (public API has no lock field). A counting score whose next game hasn't tipped is shown as an open call; if you already locked it, ignore the call."),
@@ -264,7 +266,7 @@ def analyse(snap, cfg, mode, timings, state=None):
         state["deadlines"] = dl
     n_actions = len(moves) + sum(1 for d in locks if d["decision"] == "LOCK") + sum(1 for w in waivers or [] if w["recommend"])
     ctx = dict(date=snap.now.strftime("%a %b %d"), pwin=pw, n_actions=n_actions, lineup_date=lineup_date,
-               tonight_recs=dict(date=lineup_date, pids=list(tl.get("moved_in") or [])),
+               tonight_recs=dict(date=lineup_date, pids=list(tl.get("moved_in") or []), conflicts=list(tl.get("conflicts") or [])),
                snapshot=dict(week=W, me=snap.team_name(rid), opp=snap.team_name(opp_rid), opp_owner=snap.owner_name(opp_rid),
                              my_score=m_me["points"], opp_score=m_opp["points"], my_ev=me.ev, opp_ev=opp.ev,
                              margin=float(margin.mean()), margin_p10=float(np.percentile(margin, 10)),
@@ -470,9 +472,15 @@ def tonight_p_play(snap, book, pid, date):
     if g is None:
         return None, None
     status = (snap.players.get(pid, {}).get("injury_status") or "").lower()
-    if status in ("out", "sus", "suspension"):
+    from data.news import game_model, is_status_conflict
+    if status in ("sus", "suspension"):
         return 0.0, g
-    from data.news import game_model
+    if status == "out":
+        try:
+            if not is_status_conflict(book, pid, g):      # Out and Sleeper doesn't project him either
+                return 0.0, g
+        except Exception:
+            return 0.0, g
     try:
         m, _ = game_model(book, pid, g)
         return (1.0 if m is None else float(m.p_play)), g
@@ -615,7 +623,7 @@ def build_tonight_lineup(snap, me, book, rid, wdates):
             continue
         moves.append(f"bench {snap.pname(s.pid)}" + (cost or " tonight (his game shouldn't count)"))
     # anyone moved in tonight who isn't a sure thing: the move itself says to check his status before tip
-    moved_in = []
+    moved_in, conflicts = [], []
     for slot, pid, stt in changed:
         pp, g = tonight_p_play(snap, book, pid, lineup_date)
         if g is None:
@@ -624,6 +632,10 @@ def build_tonight_lineup(snap, me, book, rid, wdates):
         if pp >= CHECK_P:
             continue
         tag = snap.players.get(pid, {}).get("injury_status") or "questionable"
+        from data.news import is_status_conflict
+        if is_status_conflict(book, pid, g):
+            tag = "listed Out but Sleeper still projects him"
+            conflicts.append(pid)
         fallback = snap.pname(stt.pid) if stt.pid and stt.pid != pid else "your current player"
         warn = (f"{tag}, check he's active before his {tip_str(g)} tip; if he's ruled out, leave {fallback} in "
                 f"(~{pp:.0%} to play)")
@@ -634,11 +646,21 @@ def build_tonight_lineup(snap, me, book, rid, wdates):
         for row in lineup:
             if row["player"] == nm:
                 row["note"] = ((row.get("note") or "") + f" · {tag}: check before tip").lstrip(" ·")
+    from data.news import is_status_conflict
+    for pid in set(tonight) - set(moved_in):     # starters who stay in while listed Out but still projected
+        pp, g = tonight_p_play(snap, book, pid, lineup_date)
+        if g is None or not is_status_conflict(book, pid, g):
+            continue
+        conflicts.append(pid)
+        for row in lineup:
+            if row["player"] == snap.pname(pid) and "check before tip" not in (row.get("note") or ""):
+                row["note"] = ((row.get("note") or "") + f" · listed Out but Sleeper still projects him (~{pp:.0%} to play): "
+                               f"check he's active before his {tip_str(g)} tip").lstrip(" ·")
     bench_tonight = [snap.pname(p) for p in map(str, snap.roster(rid)["players"])
                      if snap.pname(p) not in {r["player"] for r in lineup}
                      and p not in set(snap.roster(rid).get("reserve") or [])]
     return dict(today=today, lineup_date=lineup_date, plays_on=plays_on, lineup=lineup, moves=moves,
-                tonight=tonight, used=used, bench_tonight=bench_tonight, moved_in=moved_in)
+                tonight=tonight, used=used, bench_tonight=bench_tonight, moved_in=moved_in, conflicts=conflicts)
 
 def reseat_chains(snap, me, lineup_date, plays_on):
     """The planner numbers its slot chains arbitrarily, which can ask for cosmetic reshuffles (e.g. Bam F->UTIL,
@@ -682,7 +704,7 @@ def reseat_chains(snap, me, lineup_date, plays_on):
 
 def build_view(snap, cfg, mode, me, book, locks, moves, in_lineup, lineup_date, plays_on, ctx):
     """Structured, data-driven content for the email layout (report/email.py)."""
-    from data.news import game_model
+    from data.news import game_model, is_status_conflict
     rid = cfg["roster_id"]
     r = snap.roster(rid)
     today = snap.now.date().isoformat()
@@ -720,6 +742,8 @@ def build_view(snap, cfg, mode, me, book, locks, moves, in_lineup, lineup_date, 
             m, _ = game_model(book, s.pid, g) if g else (None, None)
             adj = getattr(book, "news", {}).get(s.pid)
             inj = (adj.status if adj and adj.status else None) or snap.players.get(s.pid, {}).get("injury_status") or "healthy"
+            if g and is_status_conflict(book, s.pid, g):
+                inj = "listed Out but still projected"
             rows.append(dict(group="OPEN", slot=s.slot, name=name, pill="CAN'T LOCK", pts=s.x,
                              reason=f"Benched after tip earlier, so no lock. {clock(g, today)} counts ({inj}, {m.p_play * 100:.0f}% to play)." if m else
                              "Benched after tip earlier, so no lock."))
@@ -837,6 +861,10 @@ def open_calls(snap, cfg):
     return out
 
 
+def espn_out_now(item) -> bool:
+    return item is not None and (getattr(item, "status", "") or "").lower() == "out"
+
+
 def ruled_out_recs(snap, cfg, state, items=None):
     """Keys 'pid:date' of players the last sent email moved into tonight's lineup who are now ruled out
     (Sleeper status Out, or a fresh ESPN 'Out') before their game starts, not yet alerted."""
@@ -862,6 +890,10 @@ def ruled_out_recs(snap, cfg, state, items=None):
         it = items.get(pid)
         espn_out = it is not None and (it.status or "").lower() == "out"
         key = f"{pid}:{date}"
+        if pid in (recs.get("conflicts") or []) and not espn_out_now(items.get(pid)):
+            pj = ((getattr(snap, "proj", None) or {}).get(pid) or {}).get(date)
+            if pj is not None and pj >= (cfg.get("model") or {}).get("out_but_projected_min_pts", 5.0):
+                continue      # started knowingly as "listed Out but still projected" with a check-before-tip line
         if (sl == "out" or espn_out) and key not in state.get("status_alerts", []):
             out.append(key)
     return out

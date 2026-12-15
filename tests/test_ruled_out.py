@@ -93,3 +93,17 @@ def test_ruled_out_occupant_kept_as_placeholder_is_labelled_ruled_out():
     assert row["player"] == "Sam Shoot"
     assert "ruled out" in row["note"] and "no game tonight" not in row["note"]
     assert not any("Sam Shoot" in m for m in out["moves"])
+
+
+def test_out_but_still_projected_is_not_a_late_scratch():
+    """A player started on a 'listed Out but still projected' coin flip already carries a check-before-tip line;
+    the correction email fires only once his projection is gone too (Dec 15 2026)."""
+    snap, me, book, wdates = _setup(0.6, status="Out", planned=True)
+    state = {"tonight_recs": {"date": TONIGHT, "pids": ["bg"], "conflicts": ["bg"]}}
+    snap.proj = {"bg": {TONIGHT: 24.0}}
+    assert M.ruled_out_recs(snap, {}, state, items={}) == []
+    assert M.ruled_out_recs(snap, {}, state, items={"bg": SimpleNamespace(status="Out")}) == [f"bg:{TONIGHT}"]  # ESPN Out
+    no_flag = {"tonight_recs": {"date": TONIGHT, "pids": ["bg"]}}        # healthy at send, Out now, proj lagging
+    assert M.ruled_out_recs(snap, {}, no_flag, items={}) == [f"bg:{TONIGHT}"]
+    snap.proj = {"bg": {TONIGHT: 0.0}}
+    assert M.ruled_out_recs(snap, {}, state, items={}) == [f"bg:{TONIGHT}"]
