@@ -157,7 +157,7 @@ def evaluate(snap, cfg, book, me, opp_totals, draws, values_ros: dict, max_fa: i
         runners = rest[:3]
         tiebreak = None
         top = runners[0] if runners else None
-        if moved and top and top["tie"] and top.get("e_pts", 0) > pick.get("e_pts", 0):
+        if moved and top and top["tie"] and top.get("e_pts", 0) > pick.get("e_pts", 0) and top.get("source") != "FA":
             tiebreak = (f"Statistical tie with {top['name']} ({top['pwin'] * 100:.1f}% vs {pick['pwin'] * 100:.1f}%); "
                         f"he projects higher tonight ({top['e_pts']:.1f} vs {pick['e_pts']:.1f}), so start {top['name']} instead.")
         sl_note = None
