@@ -74,6 +74,10 @@ def candidates(snap, cfg, book):
 def build_prompt(snap, cfg, book, cands, news_feed) -> str:
     items = getattr(book, "news_items", {}) or {}
     heads = _headlines(news_feed, snap.now - timedelta(hours=48))
+    import collections
+    import re
+    # a last name alone identifies a player only if nobody else in the league shares it (Johnson, Williams, Green...)
+    shared = collections.Counter(name_key(q.get("last_name", "")) for q in snap.players.values() if q.get("team"))
     lines = []
     for pid, games in cands:
         p = snap.players.get(pid, {})
@@ -82,9 +86,12 @@ def build_prompt(snap, cfg, book, cands, news_feed) -> str:
               f"  sleeper status: {p.get('injury_status') or 'none'}"]
         it = items.get(pid)
         if it:
-            ln.append(f"  ESPN {it.status} ({it.date:%Y-%m-%d %H:%MZ}): {it.short} {it.long}".strip())
+            when = f"{it.date:%Y-%m-%d %H:%MZ}" if it.date else "undated"
+            ln.append(f"  ESPN {it.status} ({when}): {it.short} {it.long}".strip())
         last = name_key(p.get("last_name", ""))
-        hits = [h for _, h in heads if last and (name_key(name) in name_key(h) or (len(last) > 4 and last in name_key(h)))][:3]
+        solo = len(last) > 4 and shared[last] <= 1
+        hits = [h for _, h in heads if last and (name_key(name) in name_key(h)
+                                                 or (solo and re.search(rf"\b{re.escape(last)}\b", name_key(h))))][:3]
         ln += [f"  news: {h}" for h in hits]
         lines.append("\n".join(ln))
     return (f"Today is {snap.now:%A %Y-%m-%d} (US Central). Players:\n\n" + "\n\n".join(lines) +
@@ -147,6 +154,8 @@ def apply_calls(snap, cfg, book, calls: NewsCalls, cand_games: dict) -> list[str
         if c.confidence == "low" or pid not in cand_games:
             continue
         games = cand_games[pid]
+        if c.game_date and all(x.date != c.game_date for x in games):
+            continue          # about a game he isn't listed for (other week / wrong date): never re-aim it at the next game
         g = next((x for x in games if x.date == c.game_date), games[0])
         m, _ = game_model(book, pid, g)
         p_rules = m.p_play

@@ -97,8 +97,14 @@ def evaluate(snap, cfg, book, book_ros, me_week, opp_week, season, base_po, toda
     open_ir = int(st_.get("reserve_slots", 0)) - len(reserve)
     stash = None
     if open_ir > 0:
+        min_pts = cfg["model"].get("out_but_projected_min_pts", 5.0)
+
+        def still_projected(p):      # Sleeper projects him for a game left this week: his tag may be stale, don't stash
+            team = snap.players.get(p, {}).get("team")
+            pj = (getattr(snap, "proj", None) or {}).get(p) or {}
+            return any((pj.get(g.date) or 0.0) >= min_pts for g in (snap.week_games(team) if team else []) if not g.started)
         elig = [p for p in r["players"] if p not in reserve and p not in frozen_p and p not in today_lineup
-                and allowed.get(snap.players.get(p, {}).get("injury_status") or "", 0)]
+                and allowed.get(snap.players.get(p, {}).get("injury_status") or "", 0) and not still_projected(p)]
         if elig:
             stash = min(elig, key=lambda p: value_ros.get(p, 0.0) * book.get(p).p_play)
 

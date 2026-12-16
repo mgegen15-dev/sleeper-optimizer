@@ -64,12 +64,16 @@ def reconcile(ctx, bar_pp=3.0):
         if name in displaced and name not in in_lineup:
             lr = displaced[name]
             pts = row.get("pts")
-            if pts:
+            if row.get("live"):
+                row["pill"] = "BENCH"
+                row["reason"] = (f"Out of {lr['slot']} tonight for {lr['player']}. His game is in progress: benching him "
+                                 f"now forfeits it" + (f" ({pts:.1f} so far)." if pts else "."))
+            elif pts:
                 row["pill"] = "BENCH"
                 row["reason"] = f"Out of {lr['slot']} tonight for {lr['player']}. Forfeits his {pts:.1f}."
             else:
                 row["pill"] = "SIT TONIGHT"
-                row["reason"] = (f"Out of {lr['slot']} tonight for {lr['player']}; he has no score to lose."
+                row["reason"] = (f"Out of {lr['slot']} tonight for {lr['player']}; no counting score on record for him."
                                  + (f" Back in at {row['back_in']}." if row.get("back_in") else ""))
             row.pop("why_not_pull", None)
             if row.get("proof"):
@@ -78,8 +82,14 @@ def reconcile(ctx, bar_pp=3.0):
         # 3) BENCH call but the lineup keeps him tonight (nobody else can use the slot): say exactly that
         if row.get("pill") == "BENCH" and name in in_lineup:
             row["pill"] = "RIDE"
-            row["reason"] = (f"Stays in {row.get('slot', '')} tonight: nobody else can use it. The plan benches him "
-                             f"later this week" + (f" (forfeits his {row['pts']:.1f})." if row.get("pts") else "."))
+            lr = next((r for r in lineup if r["player"] == name), {})
+            pts = f"his {row['pts']:.1f}" if row.get("pts") else "his current score"
+            if lr.get("game"):       # only what the lineup row proves: he plays here tonight, which replaces his score
+                row["reason"] = (f"Stays in {lr.get('slot', row.get('slot', ''))} tonight and plays {lr['game']}: that game "
+                                 f"replaces {pts}, which isn't worth locking (options priced below).")
+            else:
+                row["reason"] = (f"Stays in {row.get('slot', '')} tonight as a placeholder (no game tonight); the plan gives "
+                                 f"up {pts} later this week (options priced below).")
             notes.append(f"{name}: BENCH call kept as placeholder tonight")
         # 4) "an alternative is better" text with no card to act on contradicts staying in
         w = row.get("why_not_pull") or ""
@@ -142,6 +152,11 @@ def contradictions(ctx):
     ds_ = directives(ctx)
     out = [f"{p}: told both to stay in and to come out" for p, ds in ds_.items() if {"in", "out"} <= ds]
     out += [f"{p}: starts tonight but a recommended pickup drops him" for p, ds in ds_.items() if {"in", "drop"} <= ds]
+    starting = {r["player"] for r in ctx.get("lineup") or []}
+    for c in ctx.get("move_cards") or []:     # a card must never order a start the lineup doesn't make
+        for m in re.finditer(r"start (.+?) instead", " ".join(str(c.get(k) or "") for k in ("text", "proof", "also_text"))):
+            if m.group(1) not in starting:
+                out.append(f"a move card says to start {m.group(1)} instead, but tonight's lineup doesn't start him")
     rows = {(r["slot"], r["player"]): r for r in ctx.get("lineup") or []}
     for c in ctx.get("move_cards") or []:
         m = re.match(r"Move (.+?) into (\w+), (.+?) to bench", c.get("text", ""))

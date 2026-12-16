@@ -159,7 +159,8 @@ def evaluate(snap, cfg, book, me, opp_totals, draws, values_ros: dict, max_fa: i
         top = runners[0] if runners else None
         if moved and top and top["tie"] and top.get("e_pts", 0) > pick.get("e_pts", 0) and top.get("source") != "FA":
             tiebreak = (f"Statistical tie with {top['name']} ({top['pwin'] * 100:.1f}% vs {pick['pwin'] * 100:.1f}%); "
-                        f"he projects higher tonight ({top['e_pts']:.1f} vs {pick['e_pts']:.1f}), so start {top['name']} instead.")
+                        f"he projects higher tonight ({top['e_pts']:.1f} vs {pick['e_pts']:.1f}). Either start is the same on P(win); "
+                        f"the lineup above uses {pick['name']}.")
         sl_note = None
         if moved and top and pick.get("sleeper_proj") is not None and top.get("sleeper_proj") is not None:
             ours = pick.get("e_pts", 0) >= top.get("e_pts", 0)
@@ -237,7 +238,7 @@ def conditional_swaps(snap, cfg, book, me, opp_totals, draws_seed, n, bench_ok=0
 
 
 
-def why_not_pull(snap, cfg, book, me, opp_totals, draws):
+def why_not_pull(snap, cfg, book, me, opp_totals, draws, values_ros: dict | None = None):
     """For each unlocked starter: P(win) if he stays vs if he is pulled right now (his current / live points
     and his lock option for this game are forfeited; the slot goes to the best player who still has a game
     later, re-planned on the same simulated paths). Returns {pid: {...}}."""
@@ -277,9 +278,10 @@ def why_not_pull(snap, cfg, book, me, opp_totals, draws):
         r_ = snap.roster(rid)
         reserve_ = set(r_.get("reserve") or [])
         starters_ = {x.pid for x in inp["states"] if x.pid}
-        # drop the least valuable bench player the plan doesn't use this week (not roster order)
+        # drop the least valuable bench player the plan doesn't use this week: by rest-of-season value when given
+        # (an injured star is worth 0 THIS week but must not be the drop), then by this week's expected points
         droppable = sorted((p for p in map(str, r_["players"]) if p not in reserve_ and p not in starters_ and p not in planned),
-                           key=lambda p: book.get(p).mu * book.get(p).p_play)
+                           key=lambda p: (values_ros.get(p, 0.0) if values_ros else 0.0, book.get(p).mu * book.get(p).p_play))
         best_fa = None
         fa_pool = []
         for p in free_agents(snap):
@@ -306,6 +308,7 @@ def why_not_pull(snap, cfg, book, me, opp_totals, draws):
                                keep_minus=d3, se=se3, drop=snap.pname(drop))
         out[s.pid] = dict(keep_minus_pull=d, se=se, current=cur, in_progress=s.in_progress is not None,
                           replacement=rep, pull_better=beats(-d, se), best_fa=best_fa,
+                          self_refill=bool(nxt and nxt.pid == s.pid),
                           fa_better=bool(best_fa and beats(-best_fa["keep_minus"], best_fa["se"])))
     return out
 

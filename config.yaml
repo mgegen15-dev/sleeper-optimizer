@@ -9,6 +9,7 @@ state_file: state/sent.json  # sent-email state (committed by the workflow)
 http:
   timeout_s: 30
   retries: 3
+  players_max_age_h: 4     # players file = every Sleeper injury tag; 24 made a 5 PM email read yesterday's statuses
 
 model:
   half_life_games: 7          # recency weight halves every 7 games
@@ -100,8 +101,9 @@ news:
   recent_hours: 24             # ESPN note used without a Sleeper timestamp only if this fresh (and more pessimistic)
   status_play_prob: {Out: 0.0, Doubtful: 0.2, Questionable: 0.6, Day-To-Day: 0.6, GTD: 0.6, Probable: 0.9, Active: 0.97, healthy: 0.97}
   mean_mult_bounds: [0.75, 1.10]
+  out_return_p: 0.5            # Out with an ESPN return date, and Sleeper still projects him on/after it: coin flip for those games
   rules:                       # case-insensitive regex on ESPN short+long comment; first P(play) rule wins
-    - {name: ruled_out, unless: '\bnot (been )?ruled out\b|\bhasn''t been ruled out\b', pattern: '\bruled out\b|\bwill not play\b|\bwon''t play\b|\bout for\b|(\bnot|n''t) (be )?(expected to (play|be available)|available)\b|\bunavailable\b', play_prob: 0.0}
+    - {name: ruled_out, unless: '\bnot (been )?ruled out\b|\bhasn''t been ruled out\b', pattern: '\bruled out\b|\bwill not play\b|\bwon''t play\b|\bout for\b|(\bnot|n''t) (be )?(expected to (play|be available)|available)\b|\bunavailable\b|\bwill (miss|sit out)\b|\bis out (on )?(mon|tues|wednes|thurs|fri|satur|sun)day\b|\bis out (tonight|today|tomorrow)\b', play_prob: 0.0}
     - {name: doubtful, pattern: '\bdoubtful\b', play_prob: 0.2}
     - {name: questionable, pattern: '\bquestionable\b', play_prob: 0.6}
     - {name: probable, pattern: '\bprobable\b', play_prob: 0.9}
