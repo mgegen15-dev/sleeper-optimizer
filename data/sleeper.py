@@ -173,4 +173,4 @@ def _diff_fields(versions) -> str:
         for k in set().union(*(e.keys() for e in entries)):
             if len({json.dumps(e.get(k), sort_keys=True) for e in entries}) > 1:
                 cnt[k] += 1
-    return ", ".join(f"{k}" + (f" x{n}" if n > 1 else "") for k, n in cnt.most_common()) or "nothing"
+    return ", ".join(f"{k}" + (f" x{n}" if n > 1 else "") for k, n in sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0]))) or "nothing"

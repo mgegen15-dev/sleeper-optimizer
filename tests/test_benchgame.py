@@ -172,4 +172,4 @@ def test_feed_diff_names_fields_not_values():
          [{"roster_id": 1, "points": 2, "starters": ["a"]}, {"roster_id": 2, "points": 6}],
          [{"roster_id": 1, "points": 3, "starters": ["b"]}]]
     out = _diff_fields(v)
-    assert out.startswith("points") and "starters" in out and "roster list" in out and "5" not in out
+    assert out == "points, roster list, starters"          # names only, stable order (count, then name)
