@@ -112,7 +112,8 @@ class SleeperClient:
                                  f"used the last stable version")
         else:
             data = json.loads(best)
-            self.failures.append(f"matchups week {week}: no majority ({cnt}/{len(seen)}) and no stable copy; used the most common - numbers may be off")
+            self.failures.append(f"matchups week {week}: no majority ({cnt}/{len(seen)}) and no stable copy; used the most common - numbers may be off"
+                                 f" (copies differ in: {_diff_fields([json.loads(v) for v in seen])})")
         (self.cache / f"matchups/week_{week}.json").write_text(json.dumps(data), encoding="utf-8")
         return data
 
@@ -156,3 +157,20 @@ def _per_team_majority(versions):
             return None
         out.append(json.loads(entry))
     return out
+
+
+def _diff_fields(versions) -> str:
+    """Field names (never values) that differ between copies of the same week, per team entry, to see what
+    Sleeper's feed flaps on. E.g. 'players_points x2, starters_points'."""
+    import collections
+    cnt = collections.Counter()
+    ids = {m["roster_id"] for v in versions for m in v}
+    for rid in ids:
+        entries = [next((m for m in v if m["roster_id"] == rid), None) for v in versions]
+        if any(e is None for e in entries):
+            cnt["roster list"] += 1
+            continue
+        for k in set().union(*(e.keys() for e in entries)):
+            if len({json.dumps(e.get(k), sort_keys=True) for e in entries}) > 1:
+                cnt[k] += 1
+    return ", ".join(f"{k}" + (f" x{n}" if n > 1 else "") for k, n in cnt.most_common()) or "nothing"

@@ -186,6 +186,8 @@ def review(snap, cfg, state, today=None):
             issues.append(dict(kind="lock_call", date=e["at"][:10], pid=pid, name=snap.pname(pid), choice=lk["choice"],
                                x=x, threshold=lk.get("threshold"), later=[o[0] for o in outs],
                                hindsight_best="lock" if x >= max(o[0] for o in outs) else "ride",
+                               # "hold" (keep riding into his next game) is a ride for grading: only lock vs not-lock
+                               matched=(lk["choice"] == "lock") == (x >= max(o[0] for o in outs)),
                                pw_lock=lk.get("pw_lock"), pw_hold=lk.get("pw_hold")))
     # dedupe lock calls: keep the last call per (pid, date)
     seen, ded = {}, []
