@@ -43,6 +43,13 @@ def expand(raw) -> list:
     return sorted(out, key=lambda x: x[0])
 
 
+def spans(raw) -> list:
+    """[(first_seen, last_seen, starters)]: each run between first and last saw this same lineup (a change in
+    between would have started a new entry), so a tip inside a span tells where he sat at tip."""
+    return [(datetime.fromisoformat(o["t"]), datetime.fromisoformat(o.get("seen") or o["t"]), set(map(str, o["starters"])))
+            for o in raw]
+
+
 def from_observations(snap, cfg, state) -> dict:
     rid = cfg["roster_id"]
     seed = ((cfg.get("locks") or {}).get("lineup_seed") or {}).get(snap.week, []) or []
@@ -77,7 +84,9 @@ def manual(snap, cfg, store) -> dict:
 def apply(snap, cfg, state, store):
     """Combine observed + manual ineligibility onto the snapshot. Returns notes for Assumptions."""
     seed = ((cfg.get("locks") or {}).get("lineup_seed") or {}).get(snap.week, []) or []
-    snap.lineup_obs = expand(list(seed) + state.get("lineup_obs", {}).get(str(snap.week), []))
+    raw = list(seed) + state.get("lineup_obs", {}).get(str(snap.week), [])
+    snap.lineup_obs = expand(raw)
+    snap.lineup_spans = spans(raw)
     obs = from_observations(snap, cfg, state)
     man = manual(snap, cfg, store)
     merged = {}

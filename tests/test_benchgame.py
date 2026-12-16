@@ -149,3 +149,18 @@ def test_unchanged_lineup_records_last_seen_time():
     assert len(o) == 1 and o[0]["seen"] == snap.now.isoformat()
     pts = el.expand(o)
     assert [p[0] for p in pts] == [snap.now - timedelta(hours=1), snap.now]
+
+
+def test_lineup_span_covering_tip_is_proof():
+    """Fable review: an unchanged lineup keeps only first and last look; a bench look at 9:00 still seen at 19:30
+    covers a 19:00 tip, so he sat at tip (no false 'counted' / inferred lock)."""
+    from optimize.lock import benched_at_tip
+    snap = make_snap()
+    g = next(x for x in snap.team_games["MEM"] if x.date == "2026-11-25")
+    raw = [{"t": (g.tip - timedelta(hours=10)).isoformat(), "starters": ["1380"], "seen": (g.tip + timedelta(minutes=30)).isoformat()}]
+    snap.lineup_obs, snap.lineup_spans = el.expand(raw), el.spans(raw)
+    assert benched_at_tip(snap, "2090", g) is True
+    assert played_as_starter(snap, "2090", g) is False
+    raw = [{"t": (g.tip - timedelta(hours=10)).isoformat(), "starters": ["2090"], "seen": (g.tip + timedelta(minutes=30)).isoformat()}]
+    snap.lineup_obs, snap.lineup_spans = el.expand(raw), el.spans(raw)
+    assert played_as_starter(snap, "2090", g) is True and benched_at_tip(snap, "2090", g) is False
