@@ -358,7 +358,9 @@ def analyse(snap, cfg, mode, timings, state=None):
         if hit:
             card["proof"] = (f"pick {hit['pick_pwin'] * 100:.1f}% vs {hit['best']} {hit['best_pwin'] * 100:.1f}% "
                              f"({hit['diff'] * 100:+.1f} ± {hit['se'] * 100:.1f}{', tie' if hit['tie'] else ''})"
-                             + (f" · self-check: {hit['best']} is better beyond noise, start him instead" if hit["overturned"] else ""))
+                             + (f" · self-check: {hit['best']} is better beyond noise, start him instead" if hit["overturned"] else "")
+                             + (f" · {hit['best']} scores higher but is a free-agent pickup (drop {hit.get('best_drop') or 'someone'}); "
+                                f"roster moves are judged in WAIVERS, so {hit['pick']} is tonight's start" if hit.get("fa_better") else ""))
     from optimize import consistency as cons   # one email, one plan: reconcile to tonight's lineup, then check
     try:
         ctx["reconciled"] = cons.reconcile(ctx, bar_pp=cfg.get("waivers", {}).get("drop_threshold_pwin_pp", 3.0))
@@ -783,9 +785,15 @@ def build_view(snap, cfg, mode, me, book, locks, moves, in_lineup, lineup_date, 
         starts = pid in in_lineup
         plays_tonight = g is not None and g.date == today
         later = next((d_ for d_, a_ in sorted(me.plan.day_assign.items()) if pid in a_.values() and d_ > today), None)
-        reason = ("Moves into the lineup tonight." if starts and plays_tonight else
-                  (f"Goes in for his {clock(g, today)} game." if later and g else
-                   (f"Next game {clock(g, today)}." if g else "No games left this week.")))
+        team_ = snap.players.get(pid, {}).get("team")
+        g_in = next((x for x in snap.week_games(team_) if x.date == later), None) if later and team_ else None
+        if starts and plays_tonight:
+            reason = "Moves into the lineup tonight."
+        elif g_in is not None:
+            reason = (f"Sits tonight; goes in for his {clock(g_in, today)} game." if plays_tonight else
+                      f"Goes in for his {clock(g_in, today)} game.")
+        else:
+            reason = f"Next game {clock(g, today)}." if g else "No games left this week."
         rows.append(dict(group="BENCH", slot="BN", name=name, pill="BENCH", pts=None, reason=reason))
     # DON'T cards: tempting swaps that would bench an unlocked starter whose score still counts
     bench_tonight = [p for p in map(str, r["players"]) if p not in starters and p not in reserve and p not in in_lineup

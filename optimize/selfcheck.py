@@ -113,7 +113,10 @@ def check_swaps(considered, opp_totals):
             continue
         best = max(runners, key=lambda r: r["pwin"])
         diff, se = paired(best["tot"], pick["tot"], opp_totals)
-        out.append(dict(slot=c["slot"], pick=pick["name"], best=best["name"], overturned=c["moved"] and beats(diff, se),
+        better = c["moved"] and beats(diff, se)
+        fa = best.get("source") == "FA"     # a pickup is a roster move: never applied here (waivers / pull cards own it)
+        out.append(dict(slot=c["slot"], pick=pick["name"], best=best["name"], overturned=better and not fa,
+                        fa_better=better and fa, best_drop=best.get("drop"),
                         diff=-diff, se=se, tie=not beats(abs(diff), se), pick_pwin=pick["pwin"], best_pwin=best["pwin"]))
     return out
 
