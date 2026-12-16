@@ -158,6 +158,15 @@ def obs_owner(snap, my_rid=None):
 OBS_MAX_GAP = timedelta(minutes=30)
 
 
+def lineup_at_tip(snap, tip):
+    """Starters known to be in place at `tip`: a recorded lineup first seen before tip and still seen unchanged at a
+    run after tip. None if no span covers the tip."""
+    for t0, t1, s in getattr(snap, "lineup_spans", None) or []:
+        if t0 <= tip <= t1:
+            return s
+    return None
+
+
 def played_as_starter(snap, pid, game):
     """True / False from our lineup observations around that game's tip; None if we can't tell.
     - an observation before tip shows him starting and none after shows him benched -> True
@@ -171,8 +180,11 @@ def played_as_starter(snap, pid, game):
         from datetime import datetime, time as dtime
         tip = datetime.combine(datetime.fromisoformat(game.date).date(), dtime(11, 0), tzinfo=snap.now.tzinfo)
         game = type("G", (), {"tip": tip})()
-    before = [(t, s) for t, s in obs if t <= game.tip]
+    at_tip = lineup_at_tip(snap, game.tip)
     after = [s for t, s in obs if t > game.tip]
+    if at_tip is not None:
+        return pid in at_tip and all(pid in s for s in after)
+    before = [(t, s) for t, s in obs if t <= game.tip]
     if before and game.tip - before[-1][0] <= OBS_MAX_GAP:
         return pid in before[-1][1] and all(pid in s for s in after)
     # last look before tip is too old to say where he sat at tip (lineups change in between): judge from after
@@ -186,7 +198,12 @@ def benched_at_tip(snap, pid, game) -> bool:
     played_as_starter() is False: a move to the bench AFTER tip doesn't stop that game counting (it only
     costs lock eligibility), so it is no evidence against a lock of an earlier game."""
     obs = getattr(snap, "lineup_obs", None) or []
-    before = [(t, s) for t, s in obs if game.tip is not None and t <= game.tip]
+    if game.tip is None:
+        return False
+    at_tip = lineup_at_tip(snap, game.tip)
+    if at_tip is not None:
+        return pid not in at_tip
+    before = [(t, s) for t, s in obs if t <= game.tip]
     return bool(before) and game.tip - before[-1][0] <= OBS_MAX_GAP and pid not in before[-1][1]
 
 
