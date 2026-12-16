@@ -25,9 +25,9 @@ def test_bench_game_does_not_count_or_lock():
 def test_played_as_starter_rules():
     snap = make_snap()
     g = next(x for x in snap.team_games["MEM"] if x.date == "2026-11-25")
-    snap.lineup_obs = [(g.tip - timedelta(hours=1), {"2090"}), (g.tip + timedelta(hours=3), {"2090"})]
+    snap.lineup_obs = [(g.tip - timedelta(minutes=10), {"2090"}), (g.tip + timedelta(hours=3), {"2090"})]
     assert played_as_starter(snap, "2090", g) is True
-    snap.lineup_obs = [(g.tip - timedelta(hours=1), {"2090"}), (g.tip + timedelta(hours=1), set())]
+    snap.lineup_obs = [(g.tip - timedelta(minutes=10), {"2090"}), (g.tip + timedelta(hours=1), set())]
     assert played_as_starter(snap, "2090", g) is False                    # moved to bench after tip
     snap.lineup_obs = [(g.tip + timedelta(hours=5), {"2090"})]
     assert played_as_starter(snap, "2090", g) is None                     # unknown -> assumed, flagged
@@ -123,3 +123,29 @@ def test_matchup_consensus_per_team_when_copies_all_differ(tmp_path):
     versions = iter([[{"roster_id": 1, "points": p}, {"roster_id": 2, "points": 0}] for p in (1, 2, 3, 1, 4)])
     c.get = lambda url, fname, max_age_h=0: next(versions)
     assert c.matchups_consensus("L", 7) and "no majority" in c.failures[-1]
+
+
+def test_old_pregame_look_is_not_proof_he_sat_at_tip():
+    """Dec 16 2026: a 5 PM look had a player on the bench (he was listed Out). The user started him before his
+    7 PM tip and he scored 38, which counted. The engine treated the 5 PM look as 'benched at tip', dropped the
+    38 and told the user to sit him 'with no score to lose'. A look two hours before tip proves nothing."""
+    snap = make_snap()
+    g = next(x for x in snap.team_games["MEM"] if x.date == "2026-11-25")
+    snap.lineup_obs = [(g.tip - timedelta(hours=2), set()), (g.tip + timedelta(hours=10), {"2090"})]
+    assert played_as_starter(snap, "2090", g) is None                     # unknown: trust Sleeper's own score
+    # the same bench look 10 minutes before tip still counts as evidence
+    snap.lineup_obs = [(g.tip - timedelta(minutes=10), set()), (g.tip + timedelta(hours=10), {"2090"})]
+    assert played_as_starter(snap, "2090", g) is False
+
+
+def test_unchanged_lineup_records_last_seen_time():
+    from types import SimpleNamespace
+    snap = make_snap()
+    state = {}
+    el.observe(snap, CFG, state)
+    snap.now = snap.now + timedelta(hours=1)
+    el.observe(snap, CFG, state)
+    o = state["lineup_obs"][str(snap.week)]
+    assert len(o) == 1 and o[0]["seen"] == snap.now.isoformat()
+    pts = el.expand(o)
+    assert [p[0] for p in pts] == [snap.now - timedelta(hours=1), snap.now]

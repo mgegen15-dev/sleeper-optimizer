@@ -8,6 +8,8 @@ the player's next games: you exercise (lock) when today's payoff beats the conti
 """
 from __future__ import annotations
 
+from datetime import timedelta
+
 from dataclasses import dataclass, field
 
 from model.distributions import ModelBook, expected_max
@@ -150,6 +152,12 @@ def obs_owner(snap, my_rid=None):
     return hits[0][1]
 
 
+# A lineup look counts as "where he sat at tip" only if it is this close to the tip. Dec 16 2026: a 5 PM look had
+# a player benched (listed Out); the user started him before his 7 PM tip, he scored 38 and it counted, but the
+# engine called it a bench game and told the user to sit him "with no score to lose".
+OBS_MAX_GAP = timedelta(minutes=30)
+
+
 def played_as_starter(snap, pid, game):
     """True / False from our lineup observations around that game's tip; None if we can't tell.
     - an observation before tip shows him starting and none after shows him benched -> True
@@ -163,10 +171,11 @@ def played_as_starter(snap, pid, game):
         from datetime import datetime, time as dtime
         tip = datetime.combine(datetime.fromisoformat(game.date).date(), dtime(11, 0), tzinfo=snap.now.tzinfo)
         game = type("G", (), {"tip": tip})()
-    before = [s for t, s in obs if t <= game.tip]
+    before = [(t, s) for t, s in obs if t <= game.tip]
     after = [s for t, s in obs if t > game.tip]
-    if before:
-        return pid in before[-1] and all(pid in s for s in after)
+    if before and game.tip - before[-1][0] <= OBS_MAX_GAP:
+        return pid in before[-1][1] and all(pid in s for s in after)
+    # last look before tip is too old to say where he sat at tip (lineups change in between): judge from after
     if after and pid not in after[0]:
         return False
     return None if all(pid in s for s in after) else False
@@ -177,8 +186,8 @@ def benched_at_tip(snap, pid, game) -> bool:
     played_as_starter() is False: a move to the bench AFTER tip doesn't stop that game counting (it only
     costs lock eligibility), so it is no evidence against a lock of an earlier game."""
     obs = getattr(snap, "lineup_obs", None) or []
-    before = [s for t, s in obs if game.tip is not None and t <= game.tip]
-    return bool(before) and pid not in before[-1]
+    before = [(t, s) for t, s in obs if game.tip is not None and t <= game.tip]
+    return bool(before) and game.tip - before[-1][0] <= OBS_MAX_GAP and pid not in before[-1][1]
 
 
 def apply_api(snap, st: SlotState, game_id, tg, logs, api_points: float, mine: bool = False):

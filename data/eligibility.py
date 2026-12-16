@@ -24,9 +24,23 @@ def observe(snap, cfg, state):
     starters = [str(p) for p in m.get("starters") or [] if p not in (None, "0")]
     if not obs or obs[-1]["starters"] != starters:
         obs.append({"t": snap.now.isoformat(), "starters": starters})
+    else:
+        obs[-1]["seen"] = snap.now.isoformat()     # same lineup still in place at this run (needed at tip time)
     for w in list(state["lineup_obs"]):
         if int(w) < snap.week - 1:
             del state["lineup_obs"][w]
+
+
+def expand(raw) -> list:
+    """Stored observations -> sorted [(time, starters)]. An entry is recorded when the lineup changes and its
+    "seen" time is the last run that still saw it unchanged, so it yields two points: first and last seen."""
+    out = []
+    for o in raw:
+        s = set(map(str, o["starters"]))
+        out.append((datetime.fromisoformat(o["t"]), s))
+        if o.get("seen"):
+            out.append((datetime.fromisoformat(o["seen"]), s))
+    return sorted(out, key=lambda x: x[0])
 
 
 def from_observations(snap, cfg, state) -> dict:
@@ -63,8 +77,7 @@ def manual(snap, cfg, store) -> dict:
 def apply(snap, cfg, state, store):
     """Combine observed + manual ineligibility onto the snapshot. Returns notes for Assumptions."""
     seed = ((cfg.get("locks") or {}).get("lineup_seed") or {}).get(snap.week, []) or []
-    snap.lineup_obs = sorted((datetime.fromisoformat(o["t"]), set(map(str, o["starters"])))
-                             for o in list(seed) + state.get("lineup_obs", {}).get(str(snap.week), []))
+    snap.lineup_obs = expand(list(seed) + state.get("lineup_obs", {}).get(str(snap.week), []))
     obs = from_observations(snap, cfg, state)
     man = manual(snap, cfg, store)
     merged = {}
