@@ -112,12 +112,13 @@ def _fill_names(snap, plan, slot_index, pid):
     """Who the plan puts in this slot after benching `pid` now (e.g. 'Johnson Thu, Silva Sat')."""
     if plan is None or slot_index >= len(plan.slots):
         return None
-    seq = [st for st in plan.slots[slot_index].seq if st.pid != pid]
+    seq = list(plan.slots[slot_index].seq)
     if not seq:
         return None
     def day(g):
         return f"{g.tip:%a}" if getattr(g, "tip", None) else g.date
-    return ", ".join(f"{snap.pname(st.pid).split()[-1]} {day(st.game)}" for st in seq[:4])
+    # he can come back for a later game after being benched now: say so instead of "nobody"
+    return ", ".join(f"{'him again' if st.pid == pid else snap.pname(st.pid).split()[-1]} {day(st.game)}" for st in seq[:4])
 
 
 def check_swaps(considered, opp_totals):

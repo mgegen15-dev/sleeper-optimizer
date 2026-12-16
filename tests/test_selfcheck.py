@@ -77,3 +77,14 @@ def test_lock_proof_prices_every_option_including_bench_and_replace():
              bar=32.6, x=32.5, all_pwin={"lock": 0.695, "hold": 0.69, "ride": 0.67}, bench_fill="Johnson Thu, Silva Sat")
     line = sc.proof_line(r, "2026-12-16")
     assert "all options: lock 69.5%; keep him in 69.0%; bench him and play Johnson Thu, Silva Sat 67.0%" in line
+
+
+def test_bench_fill_names_himself_when_he_returns_later():
+    """Dec 16 2026 test email said 'bench him (nobody to fill the slot) 69.4%' for a player the bench plan puts
+    straight back in for his later games."""
+    from types import SimpleNamespace as NS
+    from optimize import selfcheck as sc
+    g = NS(tip=None, date="2026-12-18")
+    plan = NS(slots=[NS(seq=[NS(pid="p", game=g)])])
+    snap = NS(pname=lambda p: "Some Player")
+    assert sc._fill_names(snap, plan, 0, "p") == "him again 2026-12-18"
