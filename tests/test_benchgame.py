@@ -164,3 +164,12 @@ def test_lineup_span_covering_tip_is_proof():
     raw = [{"t": (g.tip - timedelta(hours=10)).isoformat(), "starters": ["2090"], "seen": (g.tip + timedelta(minutes=30)).isoformat()}]
     snap.lineup_obs, snap.lineup_spans = el.expand(raw), el.spans(raw)
     assert played_as_starter(snap, "2090", g) is True and benched_at_tip(snap, "2090", g) is False
+
+
+def test_feed_diff_names_fields_not_values():
+    from data.sleeper import _diff_fields
+    v = [[{"roster_id": 1, "points": 1, "starters": ["a"]}, {"roster_id": 2, "points": 5}],
+         [{"roster_id": 1, "points": 2, "starters": ["a"]}, {"roster_id": 2, "points": 6}],
+         [{"roster_id": 1, "points": 3, "starters": ["b"]}]]
+    out = _diff_fields(v)
+    assert out.startswith("points") and "starters" in out and "roster list" in out and "5" not in out

@@ -120,3 +120,11 @@ def test_sent_email_with_contradiction_becomes_review_issue():
     st["journal"][0]["contradictions"] = ["P1: told both to stay in and to come out"]
     rep = jr.review(_snap(), {}, st, today="2026-12-05")
     assert [i["detail"] for i in rep["issues"] if i["kind"] == "contradiction"] == ["P1: told both to stay in and to come out"]
+
+
+
+def test_hold_counts_as_ride_when_grading_lock_calls():
+    """Dec 16 review: a 'hold' call (keep riding) graded against hindsight 'ride' looked like a mismatch."""
+    rep = jr.review(_snap(), {}, _state(), today="2026-12-05")
+    lk = next(i for i in rep["issues"] if i["kind"] == "lock_call")
+    assert lk["choice"] == "hold" and lk["hindsight_best"] == "ride" and lk["matched"] is True
