@@ -67,9 +67,10 @@ def check_decisions(snap, book, me, opp_totals, draws):
     changed = False
     for d in me.decisions:
         opts = (["lock"] if d.lockable else []) + ["hold", "ride"]
-        tots = {}
+        tots, plans = {}, {}
         for c in opts:
-            tots[c] = simulate_plan(build_plan(book, me.inputs, {**choices, d.slot_index: c}), draws)
+            plans[c] = build_plan(book, me.inputs, {**choices, d.slot_index: c})
+            tots[c] = simulate_plan(plans[c], draws)
         tots["end"] = simulate_plan(_ride_to_end(build_plan(book, me.inputs, {**choices, d.slot_index: "hold"}), d.slot_index), draws)
         cur = choices[d.slot_index]
         best_alt = max((c for c in tots if c != cur), key=lambda c: p_win(tots[c], opp_totals))
@@ -95,13 +96,28 @@ def check_decisions(snap, book, me, opp_totals, draws):
         results.append(dict(pid=d.pid, slot_index=d.slot_index, call=final, overturned=overturned, from_call=cur if overturned else None,
                             pwin=p_win(tots[final], opp_totals), runner=runner, runner_pwin=p_win(tots[runner], opp_totals),
                             diff=rdiff, se=rse, tie=not beats(rdiff, rse), games=gl, bar=d.threshold if d.lockable else None,
-                            x=d.x, sleeper=sleeper))
+                            x=d.x, sleeper=sleeper,
+                            # every option priced, so the email can show "lock vs keep him vs bench him and play X"
+                            all_pwin={c: p_win(t, opp_totals) for c, t in tots.items() if c in opts},
+                            bench_fill=_fill_names(snap, plans.get("ride"), d.slot_index, d.pid)))
     if changed:
         plan = build_plan(book, me.inputs, choices)
         me.plan, me.totals = plan, simulate_plan(plan, draws)
         for d in me.decisions:
             d.choice = choices[d.slot_index]
     return results
+
+
+def _fill_names(snap, plan, slot_index, pid):
+    """Who the plan puts in this slot after benching `pid` now (e.g. 'Johnson Thu, Silva Sat')."""
+    if plan is None or slot_index >= len(plan.slots):
+        return None
+    seq = [st for st in plan.slots[slot_index].seq if st.pid != pid]
+    if not seq:
+        return None
+    def day(g):
+        return f"{g.tip:%a}" if getattr(g, "tip", None) else g.date
+    return ", ".join(f"{snap.pname(st.pid).split()[-1]} {day(st.game)}" for st in seq[:4])
 
 
 def check_swaps(considered, opp_totals):
@@ -133,6 +149,16 @@ def proof_line(r, today):
     else:
         parts.append(f"{NAMES[r['call']]} {r['pwin'] * 100:.1f}% vs {NAMES[r['runner']]} {r['runner_pwin'] * 100:.1f}% "
                      f"({r['diff'] * 100:+.1f} ± {r['se'] * 100:.1f}{', tie' if r['tie'] else ''})")
+    ap = r.get("all_pwin") or {}
+    if len(ap) >= 2 and r.get("bar") is not None:
+        opts = []
+        for c in ("lock", "hold", "ride"):
+            if c in ap:
+                label = {"lock": "lock", "hold": "keep him in", "ride": "bench him"}[c]
+                if c == "ride":
+                    label += f" and play {r['bench_fill']}" if r.get("bench_fill") else " (nobody to fill the slot)"
+                opts.append(f"{label} {ap[c] * 100:.1f}%")
+        parts.append("all options: " + "; ".join(opts))
     if r.get("sleeper"):
         parts.append(f"Sleeper {r['sleeper']}")
     if r.get("overturned"):
