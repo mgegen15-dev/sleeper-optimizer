@@ -57,7 +57,7 @@ def _later_game(snap):
 def test_later_bench_game_is_not_a_lock():
     snap = _later_game(make_snap())
     snap.lineup_obs = [(t("2026-11-22", 12), {"1380", "2090"}),
-                       (t("2026-11-27", 12), {"1380"}),                 # benched before the 11/27 tip
+                       (t("2026-11-27", 18, 45), {"1380"}),             # benched 15 min before the 11/27 tip
                        (t("2026-11-28", 9), {"1380", "2090"})]
     snap.ineligible = {"2090": {"MEM0", "MEM1"}}
     s = {x.pid: x for x in infer_slots(snap, 10)}["2090"]
@@ -72,7 +72,7 @@ def test_later_starter_game_still_infers_lock():
 
 def test_sleeper_unlocked_with_observed_later_bench_is_not_lockable():
     snap = _later_game(make_snap())
-    snap.lineup_obs = [(t("2026-11-22", 12), {"1380", "2090"}), (t("2026-11-27", 12), {"1380"}),
+    snap.lineup_obs = [(t("2026-11-22", 12), {"1380", "2090"}), (t("2026-11-27", 18, 45), {"1380"}),
                        (t("2026-11-28", 9), {"1380", "2090"})]
     snap.api_locks = {10: {}}
     s = {x.pid: x for x in infer_slots(snap, 10)}["2090"]
