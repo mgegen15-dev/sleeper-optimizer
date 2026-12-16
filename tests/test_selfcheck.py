@@ -67,3 +67,13 @@ def test_projection_crosscheck_flags_big_gaps():
     book._news_cache = {}
     f = sc.proj_crosscheck(snap, book, ["1380"])
     assert f and f[0]["date"] == "2026-11-27" and f[0]["sleeper"] == 200.0
+
+
+def test_lock_proof_prices_every_option_including_bench_and_replace():
+    """Dec 16 2026: 'lock 69.5% vs ride 69.0%' hid the third option Michael asked about: bench him now and
+    use the slot for bench players later in the week. The proof now lists all three, naming who fills."""
+    from optimize import selfcheck as sc
+    r = dict(call="lock", pwin=0.695, runner="hold", runner_pwin=0.69, diff=0.005, se=0.0005, tie=False, games=[],
+             bar=32.6, x=32.5, all_pwin={"lock": 0.695, "hold": 0.69, "ride": 0.67}, bench_fill="Johnson Thu, Silva Sat")
+    line = sc.proof_line(r, "2026-12-16")
+    assert "all options: lock 69.5%; keep him in 69.0%; bench him and play Johnson Thu, Silva Sat 67.0%" in line
