@@ -37,6 +37,31 @@ def watch_line(w):
     return f"{w['add']} ({w['dpwin'] * 100:+.1f}pp win, {w['dplayoff'] * 100:+.1f}pp playoffs; not worth a roster spot yet)"
 
 
+def waiver_avail(w):
+    """How/when the add can be made - identical in plain text and HTML."""
+    if w.get("waivers") and w.get("claim_deadline"):
+        return f" (waiver claim: submit by {w['claim_deadline']}, ~{w.get('p_claim', 1) * 100:.0f}% to win it at this bid)"
+    if w["waivers"]:
+        return " (waivers)"
+    return f" (instant FA until his {w['until']} tip)" if w.get("until") else " (instant FA)"
+
+
+def waiver_risk(w):
+    return (f"  -> expected after claim risk {_pp(w['exp_dplayoff'])}, FAAB left ${w['budget_left']}"
+            if w.get("waivers") and "exp_dplayoff" in w else "")
+
+
+def combo_line(w):
+    return (f"Combo: claim {w['claim']} (drop {w['drop']}, bid ${w['bid']}, ~{w['p_claim'] * 100:.0f}% to win it) + add {w['instant']} now (drop {w['drop2']}): "
+            f"expected P(win) {_pp(w['exp_dpwin'])}, playoffs {_pp(w['exp_dplayoff'])}")
+
+
+def no_waiver_line(ctx):
+    if any(m.get("pickup") for m in ctx.get("move_cards") or []):
+        return "No waiver claims. The free-agent pickup under LINEUP MOVES is the only add (priced on this week's P(win))."
+    return "No moves. Best available adds are below the bar."
+
+
 def pill_tag(row):
     """Plain-text tag for a player row."""
     if row["pill"] == "LOCKED":
@@ -142,20 +167,17 @@ def text(ctx) -> str:
         L += ["", "WAIVERS & TRADES"]
         rec, watch = split_waivers(ctx.get("waivers"))
         for w in [w for w in (ctx.get("waivers") or []) if w.get("combo")]:
-            L.append(f"  Combo: claim {w['claim']} (drop {w['drop']}, bid ${w['bid']}, ~{w['p_claim'] * 100:.0f}% to win it) + add {w['instant']} now (drop {w['drop2']}): "
-                     f"expected P(win) {_pp(w['exp_dpwin'])}, playoffs {_pp(w['exp_dplayoff'])}")
+            L.append(f"  {combo_line(w)}")
         for w in rec:
             if w.get("combo"):
                 continue
-            avail = (f" (waiver claim: submit by {w['claim_deadline']}, ~{w.get('p_claim', 1) * 100:.0f}% to win it at this bid)"
-                     if w.get("waivers") and w.get("claim_deadline") else (" (waivers)" if w["waivers"] else
-                     (f" (instant FA until his {w['until']} tip)" if w.get("until") else " (instant FA)")))
+            avail = waiver_avail(w)
             who = f"move {w['ir_stash_name']} to IR" if w.get("ir_stash_name") else f"-{w['drop']}"
             L.append(f"  +{w['add']} / {who}  bid ${w['bid']}{avail}  "
                      f"P(win) {_pp(w['dpwin'])}  playoffs {_pp(w['dplayoff'])}"
-                     + (f"  -> expected after claim risk {_pp(w['exp_dplayoff'])}, FAAB left ${w['budget_left']}" if w.get("waivers") and "exp_dplayoff" in w else ""))
+                     + waiver_risk(w))
         if ctx.get("waivers") is not None and not rec:
-            L.append("  No moves. Best available adds are below the bar.")
+            L.append(f"  {no_waiver_line(ctx)}")
         for w in watch:
             L.append(f"  Watch: {watch_line(w)}")
         for t in ctx.get("trades") or []:
@@ -257,7 +279,7 @@ def html(ctx) -> str:
                              (ctx.get("best_alternative") or {}).get("text", ""))
     inner += "".join(_action_card("DON'T", d, "") for d in ctx.get("dont") or [])
     inner += "".join(_action_card("MOVE", f"IF {c['player']} is confirmed active before {c['before'] or 'tip'}: swap him in for {c['replaces']} ({c['slot']})",
-                                  "Only once his status is announced", c["gain"]) for c in ctx.get("conditional") or [])
+                                  f"Only once his status is announced ({c['gain'] * 100:+.1f} ± {c['se'] * 100:.1f}pp)", c["gain"]) for c in ctx.get("conditional") or [])
     card("Lineup moves", inner)
     # 4) where every player stands
     rows = ctx.get("players") or []
@@ -289,9 +311,12 @@ def html(ctx) -> str:
     if ctx.get("waivers") is not None or ctx.get("trades") is not None or ctx.get("playoff") is not None:
         rec, watch = split_waivers(ctx.get("waivers"))
         inner = "".join(_action_card("MOVE", f"Add {w['add']}, " + (f"move {w['ir_stash_name']} to IR" if w.get("ir_stash_name") else f"drop {w['drop']}"),
-                                     f"Bid ${w['bid']}{' (waivers)' if w['waivers'] else ' (instant free agent)'} · playoffs {_pp(w['dplayoff'])}", w["dpwin"]) for w in rec)
+                                     f"Bid ${w['bid']}{waiver_avail(w)} · playoffs {_pp(w['dplayoff'])}{waiver_risk(w)}", w["dpwin"])
+                        for w in rec if not w.get("combo"))
+        inner = "".join(f'<div class="t" style="font-size:13px;color:#374151;margin:0 0 6px">{escape(combo_line(w))}</div>'
+                        for w in (ctx.get("waivers") or []) if w.get("combo")) + inner
         if ctx.get("waivers") is not None and not rec:
-            inner += '<div class="t" style="font-size:14px;color:#374151">No moves. Best available adds are below the bar.</div>'
+            inner += f'<div class="t" style="font-size:14px;color:#374151">{escape(no_waiver_line(ctx))}</div>'
         inner += "".join(f'<div class="m" style="font-size:12px;color:#9ca3af;margin-top:4px">Watch: {escape(watch_line(w))}</div>' for w in watch)
         for t in ctx.get("trades") or []:
             inner += (f'<div class="t" style="font-size:13px;color:#374151;margin-top:8px">{"★ " if t["flag"] else ""}Trade with {escape(t["team"])}: '

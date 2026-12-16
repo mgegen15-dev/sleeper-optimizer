@@ -119,7 +119,7 @@ def analyse(snap, cfg, mode, timings, state=None):
     # "also considered" + swap self-check BEFORE anything is rendered; an overturned swap becomes the plan
     t_alt = time.time()
     from optimize import alternatives as alt
-    considered, swap_checks = [], []
+    considered, swap_checks, vals = [], [], None
     try:
         book_ros_alt = ModelBook(completed_logs(snap.logs, snap.team_games), snap.players, snap.proj, cfg, proj_dates=wdates, ros=True)
         vals = {str(p): tr.player_week_value(book_ros_alt, snap, str(p)) for p in snap.roster(rid)["players"]}
@@ -234,11 +234,15 @@ def analyse(snap, cfg, mode, timings, state=None):
         + ("; STALE fallback: " + ", ".join(k for k, v in snap.freshness.items() if v == 'stale-cache') if 'stale-cache' in snap.freshness.values() else "") + ".",
     ]
     assumptions += [s.conflict.strip() for s in me.states if s.conflict]
+    age_note = status_age_note(snap)
+    if age_note:
+        assumptions.insert(0, age_note)
     from optimize.selfcheck import proj_crosscheck
     flags = proj_crosscheck(snap, book, [str(p) for p in snap.roster(rid)["players"] + snap.roster(opp_rid)["players"]])
+    my_pids = {str(p) for p in snap.roster(rid)["players"]}
     if flags:
         assumptions.append("Projection cross-check (ours vs Sleeper, >15% apart; ours follows actual season scoring): " + "; ".join(
-            f"{snap.pname(f['pid'])} {f['date'][5:]} {f['ours']:.1f} vs {f['sleeper']:.1f} (season avg {f['season']}, {f['gp']} GP)" for f in flags))
+            f"{snap.pname(f['pid'])}{'' if f['pid'] in my_pids else ' (opponent)'} {f['date'][5:]} {f['ours']:.1f} vs {f['sleeper']:.1f} (season avg {f['season']}, {f['gp']} GP)" for f in flags))
     mine_opp = [str(p) for p in snap.roster(rid)["players"] + snap.roster(opp_rid)["players"]]
     for pid in mine_opp:
         adj = getattr(book, "news", {}).get(pid)
@@ -266,7 +270,7 @@ def analyse(snap, cfg, mode, timings, state=None):
         state["deadlines"] = dl
     n_actions = len(moves) + sum(1 for d in locks if d["decision"] == "LOCK") + sum(1 for w in waivers or [] if w["recommend"])
     ctx = dict(date=snap.now.strftime("%a %b %d"), pwin=pw, n_actions=n_actions, lineup_date=lineup_date,
-               tonight_recs=dict(date=lineup_date, pids=list(tl.get("moved_in") or []), conflicts=list(tl.get("conflicts") or [])),
+               tonight_recs=tonight_recs(snap, tl, book, rid),
                snapshot=dict(week=W, me=snap.team_name(rid), opp=snap.team_name(opp_rid), opp_owner=snap.owner_name(opp_rid),
                              my_score=m_me["points"], opp_score=m_opp["points"], my_ev=me.ev, opp_ev=opp.ev,
                              margin=float(margin.mean()), margin_p10=float(np.percentile(margin, 10)),
@@ -286,7 +290,7 @@ def analyse(snap, cfg, mode, timings, state=None):
     ctx.update(build_view(snap, cfg, mode, me, book, locks, moves, tonight | used, lineup_date, plays_on, ctx))
     # "Why not pull him?" for every unlocked starter, on the same paths
     try:
-        wnp = alt.why_not_pull(snap, cfg, book, me, opp.totals, draws)
+        wnp = alt.why_not_pull(snap, cfg, book, me, opp.totals, draws, values_ros=vals)
     except Exception as e:
         wnp = {}
         snap.failures.append(f"'Why not pull' check failed ({type(e).__name__})")
@@ -376,6 +380,9 @@ def analyse(snap, cfg, mode, timings, state=None):
         ctx["_journal"] = jr.build_entry(snap, cfg, book, me, ctx, mode)
     except Exception as e:
         snap.failures.append(f"Journal entry failed ({type(e).__name__})")
+    for f in snap.failures:          # failures raised after the assumptions list was built must still reach the owner
+        if f"SOURCE FAILURE: {f}" not in ctx["assumptions"]:
+            ctx["assumptions"].insert(0, f"SOURCE FAILURE: {f}")
     return ctx, me
 
 
@@ -456,6 +463,9 @@ def why_not_pull_text(name, w, fa=None):
                    else f"that is better by {(-d) * 100:+.1f} ± {se * 100:.1f}pp")
         return f"Why not pull him? {forfeit}; the best alternative is {who} - {verdict}."
     d, se = w["keep_minus_pull"], w["se"]
+    if w.get("self_refill"):      # the re-plan seats HIM again: "nobody can replace him" would be untrue
+        return (f"Why not pull him? {forfeit}, and the re-planned lineup puts him straight back in this slot for his "
+                f"next game, so pulling changes nothing ({d * 100:+.1f} ± {se * 100:.1f}pp).")
     return (f"Why not pull him? {forfeit} and nobody can replace him in time; if you bench him with no one to "
             f"replace him, you lose {d * 100:.1f} ± {se * 100:.1f}pp.")
 
@@ -761,7 +771,8 @@ def build_view(snap, cfg, mode, me, book, locks, moves, in_lineup, lineup_date, 
         live_now = (getattr(snap, "live_points", None) or {}).get(s.pid)
         rows.append(dict(group="OPEN", slot=s.slot, name=name, pill="RIDE", pts=(live_now if s.in_progress is not None else s.x),
                          reason=(f"Playing now: {live_now:.1f} so far." if s.in_progress is not None and live_now is not None else
-                                 (f"Next game {clock(g, today)}." if g else "No games left; his score stands if he stays in."))))
+                                 (f"Next game {clock(g, today)}." if g else "No games left; his score stands if he stays in.")),
+                         live=s.in_progress is not None))
     slot_of = {sp.index: sp.slot for sp in me.plan.slots}
     for row_ in rows:
         pid_ = next((s_.pid for s_ in me.states if s_.pid and snap.pname(s_.pid) == row_["name"]), None)
@@ -845,8 +856,11 @@ def build_view(snap, cfg, mode, me, book, locks, moves, in_lineup, lineup_date, 
         if y:
             bm = bench_by_name.pop(y, None)
             cost = bm.split("forfeits his ")[1] if bm and "forfeits his " in bm else None
+            live_y = any(s_.pid and snap.pname(s_.pid) == y and s_.in_progress is not None for s_ in me.states)
+            none = (" (his game is in progress: benching him now forfeits it)" if live_y
+                    else f" (no counting score on record at {snap.now:%I:%M %p})")
             move_cards.append(dict(text=f"Move {x} into {slot}, {y} to bench"
-                                   + (f" (forfeits his {cost})" if cost else " (no score to lose)"), dpwin=pp_for(y)))
+                                   + (f" (forfeits his {cost})" if cost else none), dpwin=pp_for(y)))
         else:
             move_cards.append(dict(text=f"Move {x} into {slot}", dpwin=None))
     benches = list(bench_by_name.values())
@@ -867,6 +881,60 @@ def open_calls(snap, cfg):
         if s.open_decision and s.next_game is not None:
             out.append((f"{s.pid}:{s.next_game.game_id}", s.next_game.tip))
     return out
+
+
+def tonight_recs(snap, tl, book=None, rid=None):
+    """What a later run must re-check: everyone in tonight's lineup whose game hasn't started (moved in OR kept
+    in), and active players left out tonight only because a source listed them Out (cleared later = start him)."""
+    date = tl["lineup_date"]
+    rid = rid if rid is not None else snap.my_rid
+    r = snap.roster(rid)
+    items = getattr(book, "news_items", None) or {}
+    sat = [p for p in map(str, r["players"]) if p not in set(tl.get("tonight") or []) and p not in (r.get("reserve") or [])
+           and any(g.date == date and not g.started for g in snap.week_games(snap.players.get(p, {}).get("team")))
+           and ((snap.players.get(p, {}).get("injury_status") or "").lower() == "out" or espn_out_now(items.get(p)))]
+    pids = list(dict.fromkeys(list(tl.get("moved_in") or []) + sorted(tl.get("tonight") or [])))
+    return dict(date=date, pids=pids, conflicts=list(tl.get("conflicts") or []), sat_out=sat)
+
+
+def cleared_recs(snap, cfg, state, items=None):
+    """Keys 'pid:date:up' of players the last email sat because they were listed Out who are no longer Out on
+    Sleeper or ESPN before their game starts (not yet alerted)."""
+    recs = state.get("tonight_recs") or {}
+    date, pids = recs.get("date"), recs.get("sat_out") or []
+    if not pids or date != snap.now.date().isoformat():
+        return []
+    if items is None:
+        items = _espn_items(snap, cfg)
+    out = []
+    for pid in pids:
+        g = next((g for g in snap.week_games(snap.players.get(pid, {}).get("team")) if g.date == date), None)
+        sl = (snap.players.get(pid, {}).get("injury_status") or "").lower()
+        key = f"{pid}:{date}:up"
+        if g is not None and not g.started and sl not in ("out", "sus", "ir", "na") and not espn_out_now(items.get(pid)) \
+                and key not in state.get("status_alerts", []):
+            out.append(key)
+    return out
+
+
+def _espn_items(snap, cfg):
+    try:
+        from data import news as nw
+        from data.sleeper import SleeperClient
+        cl = SleeperClient(cfg["cache_dir"], cfg["http"]["timeout_s"], cfg["http"]["retries"], offline=getattr(snap, "offline", False))
+        feed = cl.get(nw.URL, "espn/injuries.json", max_age_h=0.25)
+        return nw.match(nw.parse(feed), snap.players) if feed else {}
+    except Exception:
+        return {}
+
+
+def status_age_note(snap, warn_h=1.0):
+    """Sleeper injury tags are only as fresh as the players file: say so when it is old enough to matter."""
+    age = getattr(snap, "players_age_h", None)
+    if age is None or age <= warn_h:
+        return None
+    return (f"Sleeper injury tags (Out/GTD/...) were read {age:.1f} h ago" + (" (offline run)" if getattr(snap, "offline", False) else "")
+            + ": a status change since then is NOT in this email. Check every tagged player before tip.")
 
 
 def espn_out_now(item) -> bool:
@@ -890,6 +958,11 @@ def ruled_out_recs(snap, cfg, state, items=None):
         except Exception:
             items = {}
     out = []
+    try:        # the same keyword rules the lineup uses: "Day-To-Day ... ruled out for tonight" is a rule-out too
+        from data import news as nw
+        adjs = nw.build(snap, cfg, {p: items[p] for p in pids if p in items and hasattr(items[p], "short")}) if cfg.get("news") else {}
+    except Exception:
+        adjs = {}
     for pid in pids:
         g = next((g for g in snap.week_games(snap.players.get(pid, {}).get("team")) if g.date == date), None)
         if g is None or g.started:
@@ -897,6 +970,7 @@ def ruled_out_recs(snap, cfg, state, items=None):
         sl = (snap.players.get(pid, {}).get("injury_status") or "").lower()
         it = items.get(pid)
         espn_out = it is not None and (it.status or "").lower() == "out"
+        espn_out = espn_out or (pid in adjs and adjs[pid].params(date, 1.0)[0] <= RULED_OUT_P)
         key = f"{pid}:{date}"
         if pid in (recs.get("conflicts") or []) and not espn_out_now(items.get(pid)):
             pj = ((getattr(snap, "proj", None) or {}).get(pid) or {}).get(date)
@@ -924,7 +998,7 @@ def decide_auto(snap, cfg, state):
     if send:
         return "pregame", [], label
     # a player the last email told you to start tonight has since been ruled out: send a corrected lineup
-    hit = ruled_out_recs(snap, cfg, state)
+    hit = ruled_out_recs(snap, cfg, state) + cleared_recs(snap, cfg, state)
     if hit:
         state.setdefault("status_alerts", []).extend(hit)
         return "pregame", [], "status-change"

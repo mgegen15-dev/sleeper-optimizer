@@ -80,11 +80,14 @@ class SleeperClient:
         fall back to the last version that did have a majority (saved as ..._stable.json) and flag it."""
         import collections
         import random
-        seen = []
+        seen, old = [], []
         for i in range(tries):
-            d = self.get(f"{APP}/league/{lid}/matchups/{week}?nc={random.randrange(10**9)}", f"matchups/week_{week}_try{i}.json")
+            fname = f"matchups/week_{week}_try{i}.json"
+            d = self.get(f"{APP}/league/{lid}/matchups/{week}?nc={random.randrange(10**9)}", fname)
             if d is not None:
-                seen.append(json.dumps(sorted(d, key=lambda m: m["roster_id"]), sort_keys=True))
+                # a failed request returns the copy an EARLIER run cached under this name: it must not vote
+                (seen if self.fetched.get(fname) == "live" else old).append(json.dumps(sorted(d, key=lambda m: m["roster_id"]), sort_keys=True))
+        seen = seen or old          # nothing live at all: the cached copies are all there is (each is flagged above)
         stable = self.cache / f"matchups/week_{week}_stable.json"
         if not seen:
             return self.matchups(lid, week)
@@ -120,8 +123,12 @@ class SleeperClient:
     def transactions(self, lid, week):
         return self.get(f"{APP}/league/{lid}/transactions/{week}", f"transactions_week_{week}.json")
 
-    def players(self):
-        return self.get(f"{APP}/players/nba", "players_nba.json", max_age_h=24)   # ~5MB: at most once a day
+    def players(self, max_age_h: float = 24):
+        """~5MB and the ONLY source of Sleeper injury_status: its age is the age of every injury tag."""
+        d = self.get(f"{APP}/players/nba", "players_nba.json", max_age_h=max_age_h)
+        f = self.cache / "players_nba.json"
+        self.players_age_h = (time.time() - f.stat().st_mtime) / 3600 if f.exists() else None
+        return d
 
     def week_stats(self, season, week, current=True):
         """Per-GAME stat lines: one row per player-game (date, game_id, opponent, stats{...})."""

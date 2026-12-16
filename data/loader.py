@@ -148,7 +148,7 @@ def load(cfg: dict, now: datetime | None = None, offline: bool = False, extra_pr
     c.current_week = W               # "newest copy while live" applies only to the week being played
     matchups = {w: (c.matchups_consensus(lid, w) if (W - 1 <= w <= W and not offline) else c.matchups(lid, w, current=False))
                 for w in range(1, last_reg + 1)}
-    players = c.players() or {}
+    players = c.players(cfg.get("http", {}).get("players_max_age_h", 24)) or {}
     stats = {w: c.week_stats(season, w, current=(w >= W - 1)) for w in range(1, W + 1)}
     scoring = league["scoring_settings"]
     logs = build_logs(stats, scoring)
@@ -202,6 +202,7 @@ def load(cfg: dict, now: datetime | None = None, offline: bool = False, extra_pr
     snap = Snapshot(now, season, W, league, rosters, users, matchups, players, logs, proj, dict(team_games), tx,
                     c.failures, c.fetched, stat_dates)
     snap.offline = offline
+    snap.players_age_h = getattr(c, "players_age_h", None)
     # live points for games in progress come from today's stat line (the matchup feed's players_points can show
     # an older game for players who haven't scored yet)
     today_s = now.date().isoformat()

@@ -105,6 +105,12 @@ def infer_slots(snap, rid: int, week: int | None = None, reported: dict | None =
                 st.note = f"counting {match.date}"
         elif st.in_progress is not None:
             st.note = "game in progress"
+        elif sp > 0:
+            # Sleeper counts a score we can't tie to a stat line (line late/corrected, feeds out of step): it is
+            # still his counting score. Dropping it would make the slot look free ("nothing to lose").
+            st.x = sp
+            st.open_decision = not st.done
+            st.note = "counting (no matching stat line yet)"
         api = (getattr(snap, "api_locks", None) or {}).get(rid) if getattr(snap, "api_locks", None) is not None and W == snap.week else None
         if api is not None:
             apply_api(snap, st, api.get(pid), tg, logs, sp, mine)
@@ -176,10 +182,12 @@ def played_as_starter(snap, pid, game):
     obs = getattr(snap, "lineup_obs", None) or []
     if game is None or not obs:
         return None
-    if game.tip is None:                       # older games have no tip time: use the earliest plausible tip
+    if game.tip is None:
+        # Older games have no tip time (the loader only fetches tips from yesterday on). A daytime look can't say
+        # where he sat at an evening tip, so only a bench sighting after the latest plausible tip is evidence.
         from datetime import datetime, time as dtime
-        tip = datetime.combine(datetime.fromisoformat(game.date).date(), dtime(11, 0), tzinfo=snap.now.tzinfo)
-        game = type("G", (), {"tip": tip})()
+        late = datetime.combine(datetime.fromisoformat(game.date).date(), dtime(22, 30), tzinfo=snap.now.tzinfo)
+        return False if any(pid not in s for t, s in obs if t > late) else None
     at_tip = lineup_at_tip(snap, game.tip)
     after = [s for t, s in obs if t > game.tip]
     if at_tip is not None:

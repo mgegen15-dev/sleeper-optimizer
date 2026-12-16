@@ -193,6 +193,12 @@ def build_plan(book, inp, choices: dict) -> Plan:
                     pinned.setdefault((s.pid, s.next_game.date), s.index)   # riding = he plays his next game in this slot
                     if s.lockable and s.x is not None:
                         holds[s.index] = (s.pid, s.x)       # ruled out before that tip -> lock x then
+    for s in inp["states"]:
+        # stats pending: his real counting score is the unposted game. Keep him seated until it posts.
+        if s.pending and not s.locked and s.next_game is not None and s.pid in pool and s.index not in frozen:
+            blocked.setdefault(s.index, s.next_game.date)
+            if any(g.date == s.next_game.date for g in inp["games"].get(s.pid, [])):
+                pinned.setdefault((s.pid, s.next_game.date), s.index)
     current = {s.pid: s.index for s in inp["states"] if s.pid}
     return plan_week(book, inp["slot_names"], pool, inp["games"], inp["positions"], frozen, options, pinned, blocked,
                      holds, current)

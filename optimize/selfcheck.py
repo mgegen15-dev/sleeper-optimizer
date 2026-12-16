@@ -146,12 +146,12 @@ def proof_line(r, today):
     if r.get("bar") is not None and r.get("x") is not None:
         parts.append(f"bar {r['bar']:.1f} vs {r['x']:.1f}")
     if r.get("bar") is None and r["call"] in ("hold", "ride"):      # not lockable: riding is the only real choice
-        parts.append(f"ride {r['pwin'] * 100:.1f}%")
+        parts.append(f"{NAMES[r['call']]} {r['pwin'] * 100:.1f}%" + (" (tie)" if r.get("tie") and len(r.get("all_pwin") or {}) >= 2 else ""))
     else:
         parts.append(f"{NAMES[r['call']]} {r['pwin'] * 100:.1f}% vs {NAMES[r['runner']]} {r['runner_pwin'] * 100:.1f}% "
                      f"({r['diff'] * 100:+.1f} ± {r['se'] * 100:.1f}{', tie' if r['tie'] else ''})")
     ap = r.get("all_pwin") or {}
-    if len(ap) >= 2 and r.get("bar") is not None:
+    if len(ap) >= 2:
         opts = []
         for c in ("lock", "hold", "ride"):
             if c in ap:

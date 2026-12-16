@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from data.locks import norm
 
@@ -36,6 +36,16 @@ PREP_RE = re.compile(r"\b(for|on|vs\.?|versus|against)\s+(the\s+)?$", re.I)
 PAST_RE = re.compile(r"\b(missed|sat|played|exited|(was|were) held out|did not play|didn't play|was out|scored|returned|"
                      r"suffered|sustained|logged|posted|recorded|finished)\b|\bleft\s+$", re.I)
 CLAUSE_RE = re.compile(r"[,;.:]|\bbut\b|\band\b|\bafter\b", re.I)
+# a status word is NOT the player's status for the coming game when it is a recap ("after being out for three
+# games"), the old half of a change ("upgraded from doubtful", "no longer questionable") or about a team-mate
+# ("With Doncic ruled out, ...")
+STALE_RE = re.compile(r"\b(after|since|despite|following)\b[^,;.]*$|\bfrom\s+$|\bno longer\s+((listed|considered)\s+(as\s+)?)?$"
+                      r"|(^|[,;.])\s*with\s+[^,;.]*$", re.I)
+
+
+def live_match(rx, text: str) -> bool:
+    """True if the rule pattern occurs somewhere it describes the player's own current status."""
+    return any(not STALE_RE.search(text[:m.start()]) for m in rx.finditer(text or ""))
 
 
 def name_key(s: str) -> str:
@@ -150,6 +160,26 @@ def target_date(text: str, at: datetime, tz, future_dates: list[str]) -> str | N
     return d.isoformat()
 
 
+def scoped_out(snap, cfg, pid, it, adj, future):
+    """Sleeper's Out tag has no end date, so it zeroes every game left this week. When ESPN's Out carries a return
+    date AND Sleeper itself still projects him for a game on or after it, the Out is scoped to the games before
+    that date: later games become a coin flip (config news.out_return_p), not a certain DNP. Dec 16 2026: a
+    starter ruled out for Wednesday only (ESPN return 12/17, Sleeper projecting 26 on Thu and Sat) was priced at
+    0% for all three games. Never overrides a keyword rule already set for that date."""
+    nc = cfg["news"]
+    rp = nc.get("out_return_p")
+    p = snap.players.get(pid, {})
+    if rp is None or (it.status or "").lower() != "out" or not it.return_date or (p.get("injury_status") or "") != "Out":
+        return
+    lo = (cfg.get("model") or {}).get("out_but_projected_min_pts", 5.0)
+    pj = (getattr(snap, "proj", None) or {}).get(pid) or {}
+    for d in future:
+        if d >= it.return_date[:10] and (pj.get(d) or 0.0) >= lo and "p" not in adj.per_date.get(d, {}):
+            adj.per_date.setdefault(d, {})["p"] = rp
+            adj.notes.append(f"Out is scoped: ESPN expects him back {it.return_date[:10]} and Sleeper projects {pj[d]:.1f} on {d} "
+                             f"-> P(play) {rp} that day (check before tip)")
+
+
 def build(snap, cfg, items_by_pid: dict) -> dict:
     nc = cfg["news"]
     table = nc["status_play_prob"]
@@ -168,7 +198,23 @@ def build(snap, cfg, items_by_pid: dict) -> dict:
             use = it.date > sl_time
         else:
             use = fresh and sp is not None and sp <= sleeper_p   # never relax Sleeper's status on an untimed note
+        sl_name = p.get("injury_status") or "no injury tag"
+        sl_when = f"{sl_time.astimezone(timezone.utc):%m/%d %H:%M}Z" if sl_time else "no time"
+        es_when = f"{it.date:%m/%d %H:%M}Z" if it.date else "no time"
+
+        def split(a, b):            # one source has him (nearly) out, the other at least a coin flip to play
+            return a is not None and b is not None and min(a, b) <= 0.2 and max(a, b) >= 0.6
         if not use:
+            if split(sleeper_p, sp):          # ESPN is dropped as older/untimed: keep Sleeper's number, but SAY so
+                out[pid] = NewsAdj(pid, "conflict", p.get("injury_status") or "", notes=[
+                    f"SOURCES DISAGREE: Sleeper says {sl_name} ({sl_when}), ESPN says {it.status} ({es_when}); "
+                    f"using Sleeper (newer). Check before tip."])
+            elif (it.status or "").lower() == "out" and it.return_date and sp is not None:
+                # both say Out; ESPN's (older) entry still carries the only end date there is
+                adj = NewsAdj(pid, "espn", it.status, base_p=sp, until=it.return_date[:10])
+                scoped_out(snap, cfg, pid, it, adj, [g.date for g in snap.team_games.get(p.get("team"), []) if not g.started])
+                if adj.per_date:
+                    out[pid] = adj
             continue
         adj = NewsAdj(pid, "espn", it.status, base_p=sp,
                       until=it.return_date if (it.status or "").lower() == "out" and it.return_date else None)
@@ -186,12 +232,17 @@ def build(snap, cfg, items_by_pid: dict) -> dict:
             if d is None or d not in future:
                 continue
             slot = adj.per_date.setdefault(d, {})
-            if "play_prob" in r and "p" not in slot:          # first matching rule wins for P(play)
+            if "play_prob" in r and "p" not in slot and live_match(rx, text):   # first matching rule wins for P(play)
                 slot["p"] = r["play_prob"]
                 adj.notes.append(f"rule '{r['name']}' -> P(play) {r['play_prob']} on {d}")
             if "mean_mult" in r:
                 slot["mult"] = min(hi, max(lo, slot.get("mult", 1.0) * r["mean_mult"]))
                 adj.notes.append(f"rule '{r['name']}' -> mean x{slot['mult']:.2f} on {d}")
+        scoped_out(snap, cfg, pid, it, adj, future)
+        es_p = (adj.per_date.get(nxt) or {}).get("p", sp) if nxt else sp
+        if split(sleeper_p, es_p):
+            adj.notes.append(f"SOURCES DISAGREE: Sleeper says {sl_name} ({sl_when}), ESPN says {it.status} ({es_when}); "
+                             f"using ESPN (newer). Check before tip.")
         out[pid] = adj
     return out
 
