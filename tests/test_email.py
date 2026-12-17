@@ -60,3 +60,12 @@ def test_lineup_section_shows_top_down_with_changes():
     rows = E.lineup_rows(ctx)
     assert rows[0]["status"] == "no game tonight · then One Thu 6:00 PM"
     assert rows[1]["was"] == "C Three" and "lock if >= 28.6" in rows[1]["status"]
+
+
+def test_lineup_header_says_no_changes_when_nothing_moves():
+    """Dec 16 2026 audit: header read '(changes applied)' on an email that said 'No swaps today'."""
+    from report import email as em
+    same = {"lineup": [dict(slot="PG", player="A", was="", note="")]}
+    moved = {"lineup": [dict(slot="PG", player="A", was="B", note="")]}
+    assert em.lineup_title_note(same) == "no changes, leave it as is"
+    assert em.lineup_title_note(moved) == "changes applied"

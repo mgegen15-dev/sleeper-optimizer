@@ -105,6 +105,11 @@ def _mode_label(ctx):
     return {"pregame": "Pregame", "postgame": "Post-game"}.get(ctx.get("mode"), "Update")
 
 
+def lineup_title_note(ctx) -> str:
+    """'changes applied' only when there are changes; otherwise say the lineup stays as it is."""
+    return "changes applied" if any(r["was"] for r in lineup_rows(ctx)) else "no changes, leave it as is"
+
+
 # ------------------------------------------------------------------------------------------- text
 def text(ctx) -> str:
     s = ctx["snapshot"]
@@ -112,7 +117,7 @@ def text(ctx) -> str:
          f"{ctx['pwin'] * 100:.0f}% chance you win this week",
          f"Live {s['my_score']:.1f} - {s['opp_score']:.1f}   Projected final {s['my_ev']:.1f} – {s['opp_ev']:.1f} ({s['margin']:+.1f})", ""]
     if ctx.get("lineup"):
-        L += [f"TONIGHT'S LINEUP (changes applied)"]
+        L += [f"TONIGHT'S LINEUP ({lineup_title_note(ctx)})"]
         for r in lineup_rows(ctx):
             mark = "NEW " if r["was"] else "    "
             L.append(f"  {mark}{r['slot']:<5} {r['name']:<24} {r['status']}" + (f"  (replaces {r['was']})" if r["was"] else ""))
@@ -260,7 +265,7 @@ def html(ctx) -> str:
         inner += "</table>"
         if ctx.get("bench_tonight"):
             inner += f'<div class="m" style="font-size:12px;color:#6b7280;margin-top:8px">Bench: {escape(", ".join(ctx["bench_tonight"]))}</div>'
-        card("Tonight's lineup (changes applied)", inner)
+        card(f"Tonight's lineup ({lineup_title_note(ctx)})", inner)
     # 2) do this now
     if ctx.get("do_now"):
         inner = "".join(_action_card("LOCK", f"{d['player']} at {d['x']:.1f}",
