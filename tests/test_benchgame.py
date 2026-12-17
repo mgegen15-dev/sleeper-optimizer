@@ -173,3 +173,24 @@ def test_feed_diff_names_fields_not_values():
          [{"roster_id": 1, "points": 3, "starters": ["b"]}]]
     out = _diff_fields(v)
     assert out == "points, roster list, starters"          # names only, stable order (count, then name)
+
+
+def test_matchup_consensus_takes_newest_when_only_scores_flap(tmp_path):
+    """Dec 17 2026 review: week 9 copies differed only in points / players_points / starters_points on most
+    teams (stats posting), so neither whole nor per-team majority existed and the engine used 'the most common'.
+    Scores only rise as games finish: take the copy with the highest total."""
+    from data.sleeper import SleeperClient
+    c = SleeperClient(tmp_path)
+    (tmp_path / "matchups").mkdir()
+    copies = [(10, 5), (12, 5), (12, 7), (14, 9), (11, 6)]
+    versions = iter([[{"roster_id": 1, "points": a, "starters_points": [a]}, {"roster_id": 2, "points": b, "starters_points": [b]}]
+                     for a, b in copies])
+    c.get = lambda url, fname, max_age_h=0: next(versions)
+    d = c.matchups_consensus("L", 9)                       # no stable copy for week 9 yet
+    assert {m["roster_id"]: m["points"] for m in d} == {1: 14, 2: 9}
+    assert "used the newest" in c.failures[-1]
+    # a roster/starters change is not a score-only difference: the old fallback still applies
+    versions = iter([[{"roster_id": 1, "points": 1, "starters": [s]}] for s in ("a", "b", "c", "a", "d")])
+    c.get = lambda url, fname, max_age_h=0: next(versions)
+    c.matchups_consensus("L", 10)
+    assert "used the newest" not in c.failures[-1]

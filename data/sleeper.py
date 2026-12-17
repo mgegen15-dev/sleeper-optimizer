@@ -113,6 +113,13 @@ class SleeperClient:
             data = json.loads(stable.read_text(encoding="utf-8"))
             self.failures.append(f"matchups week {week}: no majority ({cnt}/{len(seen)} best of {len(set(seen))} versions); "
                                  f"used the last stable version")
+        elif _only_scores_differ([json.loads(v) for v in seen]):
+            # copies differ only in scores: Sleeper is serving older and newer snapshots while stats post.
+            # Scores only go up as games finish, so the copy with the most total points is the newest.
+            data = max((json.loads(v) for v in seen), key=lambda d: sum(float(m.get("points") or 0) for m in d))
+            stable.write_text(json.dumps(data), encoding="utf-8")
+            self.failures.append(f"matchups week {week}: no majority ({cnt}/{len(seen)}), no stable copy; copies differ only in "
+                                 f"scores, used the newest (highest total)")
         else:
             data = json.loads(best)
             self.failures.append(f"matchups week {week}: no majority ({cnt}/{len(seen)}) and no stable copy; used the most common - numbers may be off"
@@ -181,3 +188,11 @@ def _diff_fields(versions) -> str:
             if len({json.dumps(e.get(k), sort_keys=True) for e in entries}) > 1:
                 cnt[k] += 1
     return ", ".join(f"{k}" + (f" x{n}" if n > 1 else "") for k, n in sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0]))) or "nothing"
+
+
+SCORE_FIELDS = {"points", "players_points", "starters_points", "custom_points"}
+
+
+def _only_scores_differ(versions) -> bool:
+    d = _diff_fields(versions)
+    return d != "nothing" and all(part.split(" x")[0] in SCORE_FIELDS for part in d.split(", "))
