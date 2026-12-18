@@ -91,6 +91,8 @@ def reconcile(ctx, bar_pp=3.0):
                 row["reason"] = (f"Stays in {row.get('slot', '')} tonight as a placeholder (no game tonight); the plan gives "
                                  f"up {pts} later this week (options priced below).")
             notes.append(f"{name}: BENCH call kept as placeholder tonight")
+            # "pulling him throws away his X" would contradict "the plan gives up X": the options line covers it
+            row.pop("why_not_pull", None)
         # 4) "an alternative is better" text with no card to act on contradicts staying in
         w = row.get("why_not_pull") or ""
         if "is better by" in w and name not in optional_out:
