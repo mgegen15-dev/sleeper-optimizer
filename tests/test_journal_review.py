@@ -128,3 +128,23 @@ def test_hold_counts_as_ride_when_grading_lock_calls():
     rep = jr.review(_snap(), {}, _state(), today="2026-12-05")
     lk = next(i for i in rep["issues"] if i["kind"] == "lock_call")
     assert lk["choice"] == "hold" and lk["hindsight_best"] == "ride" and lk["matched"] is True
+
+
+def test_early_email_corrected_before_tip_is_not_a_started_dnp():
+    """Dec 17 review: the 3 AM email started a guard (no tag yet); news ruled him out at noon and the 1 PM
+    status-change email kept him only as a known placeholder (p 0). Only the last email for a date is graded."""
+    st = _state()
+    late = dict(st["journal"][1], at="2026-12-03T17:30:00-06:00",
+                preds={"1|2026-12-03": dict(st["journal"][1]["preds"]["1|2026-12-03"], p=0.0)})
+    st["journal"].append(late)
+    rep = jr.review(_snap(), {}, st, today="2026-12-05")
+    assert "started_dnp" not in [i["kind"] for i in rep["issues"]]
+
+
+def test_last_email_still_flagged_when_it_was_wrong():
+    st = _state()
+    early = dict(st["journal"][1], at="2026-12-03T03:00:00-06:00",
+                 preds={"1|2026-12-03": dict(st["journal"][1]["preds"]["1|2026-12-03"], p=0.0)})
+    st["journal"].insert(1, early)            # early email knew; the later one (p 0.95) is the one he acted on
+    rep = jr.review(_snap(), {}, st, today="2026-12-05")
+    assert [i["email_at"] for i in rep["issues"] if i["kind"] == "started_dnp"] == ["2026-12-03T17:00:00-06:00"]

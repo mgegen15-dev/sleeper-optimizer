@@ -108,3 +108,18 @@ def test_consistent_email_passes_untouched():
     ctx["players"] = [p for p in ctx["players"] if p["name"] == "Cam John"]
     before = copy.deepcopy(ctx)
     assert cons.reconcile(ctx) == [] and ctx == before and cons.contradictions(ctx) == []
+
+
+def test_placeholder_row_drops_why_not_pull_that_contradicts_it():
+    """Dec 17: a ruled-out SG kept as a tonight placeholder read 'the plan gives up his 13.0 later this week'
+    and, two lines down, 'Why not pull him? pulling him throws away his 13.0 ... keeping him beats it'."""
+    ctx = dict(lineup=[dict(slot="SG", player="Kai Irvi", was="", game="", tip="", lock="", note="ruled out tonight; placeholder")],
+               players=[dict(group="OPEN", slot="SG", name="Kai Irvi", pill="BENCH", pts=13.0, reason="Bench him.",
+                             proof="Games left: 6:00 (ruled out), Sat 7:00 (60%)",
+                             why_not_pull="Why not pull him? pulling Irvi throws away his 13.0; the best alternative is "
+                                          "Jay Walt from your bench (Fri 6:00 PM, ~23) - keeping him beats it by +0.0 ± 0.0pp.")],
+               move_cards=[], do_now=[], assumptions=[])
+    cons.reconcile(ctx)
+    row = ctx["players"][0]
+    assert "placeholder" in row["reason"] and "gives up his 13.0" in row["reason"]
+    assert "why_not_pull" not in row

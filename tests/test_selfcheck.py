@@ -88,3 +88,15 @@ def test_bench_fill_names_himself_when_he_returns_later():
     plan = NS(slots=[NS(seq=[NS(pid="p", game=g)])])
     snap = NS(pname=lambda p: "Some Player")
     assert sc._fill_names(snap, plan, 0, "p") == "him again 2026-12-18"
+
+
+def test_ruled_out_game_reads_ruled_out_not_zero_percent():
+    """Dec 17: 'Games left: 6:00 (0%), Sat 7:00 (60%)' for a player ruled out tonight."""
+    from types import SimpleNamespace as NS
+    from datetime import datetime
+    g1 = NS(date="2026-12-17", tip=datetime(2026, 12, 17, 18, 0))
+    g2 = NS(date="2026-12-19", tip=datetime(2026, 12, 19, 19, 0))
+    r = dict(games=[(g1, 0.0), (g2, 0.6)], call="ride", pwin=0.9, bar=None, x=None)
+    line = sc.proof_line(r, "2026-12-17")
+    assert line.startswith("Games left: 6:00 (ruled out), Sat 7:00 (60%)")
+    assert sc.playable([(g1, 0.0), (g2, 0.6)]) == [g2]

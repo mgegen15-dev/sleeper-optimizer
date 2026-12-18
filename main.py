@@ -36,6 +36,7 @@ from optimize import trades as tr  # noqa: E402
 from optimize import waivers as wv  # noqa: E402
 from optimize.montecarlo import Draws, p_win, solve_team  # noqa: E402
 from optimize.season import SeasonSim  # noqa: E402
+from optimize import selfcheck as _sc  # noqa: E402
 from report import email as em  # noqa: E402
 from data import locks as lk  # noqa: E402
 
@@ -350,7 +351,7 @@ def analyse(snap, cfg, mode, timings, state=None):
         steps = sorted((st for sp in me.plan.slots for st in sp.seq if st.pid == pid),   # he may use several slots
                        key=lambda st: (st.game.date, st.game.tip.isoformat() if getattr(st.game, "tip", None) else ""))
         bar = next((st.threshold for st in steps if st.threshold is not None), None)
-        parts = ["Games left: " + (", ".join(f"{_d(g)} ({_gm(book, pid, g)[0].p_play * 100:.0f}%)" for g in gl) or "none")]
+        parts = ["Games left: " + (", ".join(f"{_d(g)} ({_sc.game_pct(_gm(book, pid, g)[0].p_play)})" for g in gl) or "none")]
         parts.append(f"lock after tonight if >= {bar:.1f}" if bar is not None else "his last game counts if he stays in")
         row["proof"] = " · ".join(parts)
     for d in ctx.get("do_now") or []:
@@ -744,6 +745,7 @@ def build_view(snap, cfg, mode, me, book, locks, moves, in_lineup, lineup_date, 
         if d is not None and d.choice == "lock":
             team = snap.players.get(s.pid, {}).get("team")
             left = [x for x in snap.week_games(team) if not x.started] if team else []
+            left = _sc.playable([(x, game_model(book, s.pid, x)[0].p_play) for x in left])   # never "riding" a ruled-out game
             ride_games = " + ".join(clock(x, today) for x in left) or "no games"
             rows.append(dict(group="OPEN", slot=s.slot, name=name, pill="LOCK NOW", pts=s.x,
                              reason=f"Lock {s.x:.1f} before {clock(g, today)} tip: riding his {len(left)} remaining game(s) ({ride_games}) is worth ~{d.threshold:.1f}."))

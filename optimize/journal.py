@@ -146,10 +146,16 @@ def review(snap, cfg, state, today=None):
     for e in j:
         for c in e.get("contradictions") or []:
             issues.append(dict(kind="contradiction", email_at=e["at"], email_mode=e["mode"], detail=c))
-    # 1) recommended starters (tonight's lineup) who didn't play
+    # 1) recommended starters (tonight's lineup) who didn't play. Only the LAST email for a lineup date counts:
+    # an early-morning email that a later status-change email corrected before tip is not a miss (Dec 17 review).
+    last_for_date = {}
     for e in j:
         d = e.get("lineup_date")
-        if not d or d >= today:
+        if d and (d not in last_for_date or (e.get("at") or "") >= (last_for_date[d].get("at") or "")):
+            last_for_date[d] = e
+    for e in j:
+        d = e.get("lineup_date")
+        if not d or d >= today or last_for_date.get(d) is not e:
             continue
         for row in e.get("lineup") or []:
             pid = row.get("pid")

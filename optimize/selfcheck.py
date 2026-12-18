@@ -138,11 +138,24 @@ def check_swaps(considered, opp_totals):
     return out
 
 
+RULED_OUT_P = 0.05     # same cutoff the planner uses: never seat P(play) <= 0.05
+
+
+def game_pct(p):
+    """'97%' for a live game, 'ruled out' for one he won't play (a bare '0%' read like a game still in play)."""
+    return "ruled out" if p is not None and p <= RULED_OUT_P else f"{p * 100:.0f}%"
+
+
+def playable(games_with_p):
+    """Games he can still score in (drops ruled-out ones): used for 'riding X + Y' text."""
+    return [g for g, p in games_with_p if p is None or p > RULED_OUT_P]
+
+
 def proof_line(r, today):
     def day(g):
         t = g.tip.strftime("%I:%M").lstrip("0") if g.tip else "?"
         return (t if g.date == today else f"{g.tip:%a} {t}") if g.tip else g.date
-    parts = ["Games left: " + (", ".join(f"{day(g)} ({p * 100:.0f}%)" for g, p in r["games"]) or "none")]
+    parts = ["Games left: " + (", ".join(f"{day(g)} ({game_pct(p)})" for g, p in r["games"]) or "none")]
     if r.get("bar") is not None and r.get("x") is not None:
         parts.append(f"bar {r['bar']:.1f} vs {r['x']:.1f}")
     if r.get("bar") is None and r["call"] in ("hold", "ride"):      # not lockable: riding is the only real choice
