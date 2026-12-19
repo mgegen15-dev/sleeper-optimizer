@@ -54,7 +54,9 @@ def build_entry(snap, cfg, book, me, ctx, mode, label=None):
                 waivers=[dict(add=w.get("add"), drop=w.get("drop"), dpwin=w.get("dpwin"))
                          for w in (ctx.get("waivers") or []) if w.get("recommend")],
                 failures=list(getattr(snap, "failures", []) or []), preds=preds,
-                contradictions=list(ctx.get("contradictions") or []), reconciled=list(ctx.get("reconciled") or []))
+                contradictions=list(ctx.get("contradictions") or []), reconciled=list(ctx.get("reconciled") or []),
+                score_mismatches=[dict(pid=str(m["pid"]), slot=m.get("slot"), engine=m.get("engine"), sleeper=m.get("sleeper"),
+                                       reason=m.get("reason")) for m in ctx.get("score_mismatches") or []])
 
 
 def record(state, entry):
@@ -146,6 +148,12 @@ def review(snap, cfg, state, today=None):
     for e in j:
         for c in e.get("contradictions") or []:
             issues.append(dict(kind="contradiction", email_at=e["at"], email_mode=e["mode"], detail=c))
+    # 0c) engine's counting score disagreed with Sleeper's credited score (should be zero; Dec 19 2026: None vs 35)
+    for e in j:
+        for mm in e.get("score_mismatches") or []:
+            issues.append(dict(kind="score_mismatch", email_at=e["at"], email_mode=e["mode"], pid=mm.get("pid"),
+                               name=snap.pname(mm.get("pid")), slot=mm.get("slot"), engine=mm.get("engine"),
+                               sleeper=mm.get("sleeper"), reason=mm.get("reason")))
     # 1) recommended starters (tonight's lineup) who didn't play. Only the LAST email for a lineup date counts:
     # an early-morning email that a later status-change email corrected before tip is not a miss (Dec 17 review).
     last_for_date = {}

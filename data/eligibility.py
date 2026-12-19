@@ -16,9 +16,19 @@ from data import locks as lk
 
 
 def observe(snap, cfg, state):
+    """Record our starting lineup at snap.now, but ONLY when it came from this run's live matchup copies and they
+    all agree on it (SleeperClient.matchup_meta[week]["observable"]). A cached, stable or still-flapping copy can
+    be hours old: stamping it with snap.now could record "benched after tip" for a player moved in before tip
+    and drop his counting score for good. Skipping a look only loses evidence; a wrong one is permanent."""
     rid = cfg["roster_id"]
     m = snap.matchup(rid)
     if not m:
+        return
+    meta = (getattr(snap, "matchup_meta", None) or {}).get(int(snap.week))
+    if not meta or not meta.get("observable"):
+        if meta:   # no provenance at all (offline run from cached files) is expected and stays quiet
+            snap.failures.append(f"lineup not recorded this run: our matchup entry is not a fresh live copy ({meta.get('how')}, "
+                                 f"{meta.get('live', 0)} live copies)")
         return
     obs = state.setdefault("lineup_obs", {}).setdefault(str(snap.week), [])
     starters = [str(p) for p in m.get("starters") or [] if p not in (None, "0")]

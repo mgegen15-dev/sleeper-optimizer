@@ -58,6 +58,7 @@ class Snapshot:
     stat_dates: set = field(default_factory=set)   # (team, date) pairs that have stat lines posted
     reported_locks: dict = field(default_factory=dict)  # rid -> {pid: lock record} you reported
     api_locks: dict | None = None   # rid -> {pid: game_id} from Sleeper's private API (None = unavailable)
+    matchup_meta: dict = field(default_factory=dict)  # week -> provenance of the served matchup copy (SleeperClient)
 
     @property
     def scoring(self):
@@ -146,6 +147,7 @@ def load(cfg: dict, now: datetime | None = None, offline: bool = False, extra_pr
     sched0 = c.schedule(season) or []
     c.live_games = any(g.get("status") == "in_game" for g in sched0)
     c.current_week = W               # "newest copy while live" applies only to the week being played
+    c.my_roster_id = cfg.get("roster_id")   # our entry decides an ambiguous current-week copy and lineup freshness
     matchups = {w: (c.matchups_consensus(lid, w) if (W - 1 <= w <= W and not offline) else c.matchups(lid, w, current=False))
                 for w in range(1, last_reg + 1)}
     players = c.players(cfg.get("http", {}).get("players_max_age_h", 24)) or {}
@@ -220,6 +222,7 @@ def load(cfg: dict, now: datetime | None = None, offline: bool = False, extra_pr
             if any(g.started and not g.final and g.date == today_s for g in team_games.get(team, [])):
                 snap.live_points.setdefault(str(pid), 0.0)
     snap.unstable_weeks = set(getattr(c, "unstable_weeks", set()))
+    snap.matchup_meta = dict(getattr(c, "matchup_meta", {}))
     from optimize.waivers import calibrate_rival_interest
     snap.rival_interest = calibrate_rival_interest(season_tx, max(1, len(rosters or []) - 1),
                                                    cfg.get("waivers", {}).get("rival_interest", 0.15))

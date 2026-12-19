@@ -85,13 +85,14 @@ def infer_slots(snap, rid: int, week: int | None = None, reported: dict | None =
         st.in_progress = next((g for g in tg if g.started and not g.final), None)
         st.next_game = future[0] if future else None
         st.done = not future and st.in_progress is None
-        match = next((g for g in reversed(logs) if abs(g.fp - sp) < 0.01), None) if logs else None
+        inel = (getattr(snap, "ineligible", None) or {}).get(pid)
+        match = match_counting_game(snap, pid, logs, tg, sp, mine and W == snap.week, inel)
         if match is not None and sp > 0:
             later = [g for g in tg if g.final and g.date > match.date]
             posted = [g for g in later if (team, g.date) in snap.stat_dates]
             if later and len(posted) < len(later):
                 st.pending, st.x, st.note = True, sp, "stats pending"
-            elif later and mine and all(benched_at_tip(snap, pid, g) for g in later):
+            elif later and mine and all(benched_at_tip_proven(snap, pid, g, inel) for g in later):
                 # benched at every later tip: those games didn't count, so the earlier one still does (not
                 # locked); benched after its tip, it can no longer be locked either
                 st.x, st.lockable = sp, False
@@ -99,18 +100,28 @@ def infer_slots(snap, rid: int, week: int | None = None, reported: dict | None =
                 st.note = f"counting {match.date}, not lockable (benched for {', '.join(g.date for g in later)})"
             elif later:
                 st.locked, st.x, st.note, st.lock_source = True, sp, f"locked {match.date}", "inferred"
+                weak = [g.date for g in later if mine and benched_at_tip(snap, pid, g)]
+                if weak:
+                    # a look moments before tip is weak evidence: the user may have moved him in after it (and a
+                    # started later game would have replaced Sleeper's credited score unless this one was locked)
+                    st.note += (f" (inferred; our pre-tip look had him benched for {', '.join(weak)} - not proof, he "
+                                f"may have been moved in before tip)")
             else:
                 st.x = sp
                 st.open_decision = not st.done and st.in_progress is None
                 st.note = f"counting {match.date}"
-        elif st.in_progress is not None:
-            st.note = "game in progress"
         elif sp > 0:
             # Sleeper counts a score we can't tie to a stat line (line late/corrected, feeds out of step): it is
-            # still his counting score. Dropping it would make the slot look free ("nothing to lose").
+            # still his counting score. Dropping it would make the slot look free ("nothing to lose"). A game in
+            # progress doesn't hide it either: until that game ends, Sleeper's number is what the slot holds.
             st.x = sp
-            st.open_decision = not st.done
-            st.note = "counting (no matching stat line yet)"
+            if st.in_progress is not None:
+                st.note = f"game in progress; counting {sp:.1f} (no matching stat line yet)"
+            else:
+                st.open_decision = not st.done
+                st.note = "counting (no matching stat line yet)"
+        elif st.in_progress is not None:
+            st.note = "game in progress"
         api = (getattr(snap, "api_locks", None) or {}).get(rid) if getattr(snap, "api_locks", None) is not None and W == snap.week else None
         if api is not None:
             apply_api(snap, st, api.get(pid), tg, logs, sp, mine)
@@ -119,16 +130,28 @@ def infer_slots(snap, rid: int, week: int | None = None, reported: dict | None =
         elif reported and pid in reported:
             apply_reported(snap, st, reported[pid], sp)
         # a counting score is real only if that game was played while he was a STARTER (bench games never count).
-        # Only positive evidence drops it: starters_points is Sleeper's own number, so "can't tell" trusts it.
+        # Sleeper's credited starters_points is authoritative: our own lineup looks never delete a score Sleeper
+        # credits (Dec 18 2026: a look 6 min before tip had him benched, the user moved him in before tip, Sleeper
+        # credited 35 and the engine dropped it). Only with nothing credited do our looks explain a bench game.
         if st.x is not None and not st.locked and match is not None and W == snap.week and mine:
             g0 = next((g for g in tg if g.date == match.date), None)
             started_in = played_as_starter(snap, pid, g0)
-            if started_in is False:
+            if started_in is False and sp > 0:
+                why = ("our last look before tip had him benched" if g0 is not None and benched_at_tip(snap, pid, g0)
+                       else "our looks had him on the bench around that game")
+                st.note += f"; Sleeper credits this; {why} - trusting Sleeper"
+            elif started_in is False:
                 st.x, st.open_decision, st.lockable = None, False, False
                 st.note = f"{match.date} game was played on the bench (doesn't count)"
             elif started_in is None:
                 st.note += f"; no lineup record at {match.date} tip, assumed counted"
-        inel = (getattr(snap, "ineligible", None) or {}).get(pid)
+        elif (st.x is None and sp <= 0 and not st.locked and st.in_progress is None and W == snap.week and mine
+              and logs):
+            # nothing credited: if our looks show his latest game was a bench game, say so
+            g0 = next((g for g in tg if g.date == logs[-1].date and g.final), None)
+            if g0 is not None and played_as_starter(snap, pid, g0) is False:
+                st.open_decision, st.lockable = False, False
+                st.note = f"{g0.date} game was played on the bench (doesn't count)"
         if inel and not st.locked and st.x is not None and match is not None:
             gid = next((str(g.game_id) for g in tg if g.date == match.date), None)
             if "*" in inel or gid in inel:
@@ -201,6 +224,36 @@ def played_as_starter(snap, pid, game):
     return None if all(pid in s for s in after) else False
 
 
+def match_counting_game(snap, pid, logs, tg, sp, use_obs: bool, inel=None):
+    """The stat line Sleeper's starters_points (sp) comes from. Several games can match the same FP: prefer the
+    latest one we can't prove he sat for at tip (an earlier counted game beats a later proven bench game)."""
+    cands = [lg for lg in logs or [] if abs(lg.fp - sp) < 0.01]
+    if len(cands) > 1 and use_obs:
+        games = {g.date: g for g in tg}
+        ok = [lg for lg in cands if not (lg.date in games and benched_at_tip_proven(snap, pid, games[lg.date], inel))]
+        if ok:
+            return ok[-1]
+    return cands[-1] if cands else None
+
+
+def benched_at_tip_proven(snap, pid, game, inel=None) -> bool:
+    """Strong evidence he sat for that game's tip: a recorded lineup spanning the tip without him, the game in the
+    `ineligible` map (seen off the lineup after it began), or a bench look just before tip confirmed by a bench
+    look after it. A bench look minutes before tip alone is weak: the user may move him in before tip (and does,
+    when our email tells him to)."""
+    if game is None or game.tip is None:
+        return False
+    if inel and ("*" in inel or str(game.game_id) in inel) and benched_at_tip(snap, pid, game):
+        return True
+    at_tip = lineup_at_tip(snap, game.tip)
+    if at_tip is not None:
+        return pid not in at_tip
+    if not benched_at_tip(snap, pid, game):
+        return False
+    after = [s for t, s in getattr(snap, "lineup_obs", None) or [] if t > game.tip]
+    return bool(after) and pid not in after[0]
+
+
 def benched_at_tip(snap, pid, game) -> bool:
     """Our last lineup observation before that game's tip has him on the bench. Narrower than
     played_as_starter() is False: a move to the bench AFTER tip doesn't stop that game counting (it only
@@ -221,7 +274,7 @@ def apply_api(snap, st: SlotState, game_id, tg, logs, api_points: float, mine: b
         g = next((x for x in tg if str(x.game_id) == str(game_id)), None)
         lg = next((x for x in logs if g is not None and x.date == g.date), None)
         st.locked, st.open_decision, st.lock_source = True, False, "sleeper"
-        st.x = lg.fp if lg else api_points
+        st.x = api_points if api_points > 0 else (lg.fp if lg else api_points)   # Sleeper's own number first
         st.note = f"locked {g.date if g else game_id} (Sleeper)"
         return
     if st.locked:            # inference said locked, Sleeper says not: the counting game was the last one he
