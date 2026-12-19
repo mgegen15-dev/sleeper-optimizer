@@ -29,8 +29,21 @@ def split_waivers(ws):
     ws = ws or []
     rec = [w for w in ws if w["recommend"]]
     score = lambda w: w["dplayoff"] * 100 + 0.5 * w["dpwin"] * 100      # playoff pp + half a this-week pp
-    watch = sorted((w for w in ws if not w["recommend"] and score(w) > 0), key=lambda w: -score(w))[:2]
-    return rec, watch
+    watch, seen = [], set()
+    for w in sorted((w for w in ws if not w["recommend"] and not w.get("combo") and score(w) > 0), key=lambda w: -score(w)):
+        if w["add"] in seen:                 # same player with another drop: one Watch line per player
+            continue
+        seen.add(w["add"])
+        watch.append(w)
+    return rec, watch[:2]
+
+
+def combos(ws, recommended):
+    """Combo lines to print: recommended ones as moves, the rest only as a watch item when they are worth anything.
+    (Dec 16: an unrecommended Combo line printed above 'No moves' read like an instruction.)"""
+    score = lambda w: w["dplayoff"] * 100 + 0.5 * w["dpwin"] * 100
+    return [w for w in (ws or []) if w.get("combo") and bool(w.get("recommend")) == recommended
+            and (recommended or score(w) > 0)]
 
 
 def watch_line(w):
@@ -171,7 +184,7 @@ def text(ctx) -> str:
     if ctx.get("waivers") is not None or ctx.get("trades") is not None or ctx.get("playoff") is not None:
         L += ["", "WAIVERS & TRADES"]
         rec, watch = split_waivers(ctx.get("waivers"))
-        for w in [w for w in (ctx.get("waivers") or []) if w.get("combo")]:
+        for w in combos(ctx.get("waivers"), True):
             L.append(f"  {combo_line(w)}")
         for w in rec:
             if w.get("combo"):
@@ -185,6 +198,8 @@ def text(ctx) -> str:
             L.append(f"  {no_waiver_line(ctx)}")
         for w in watch:
             L.append(f"  Watch: {watch_line(w)}")
+        for w in combos(ctx.get("waivers"), False):
+            L.append(f"  Watch: {combo_line(w)}; not worth it yet")
         for t in ctx.get("trades") or []:
             L.append(f"  Trade{' *' if t['flag'] else ''} with {t['team']}: give {t['give']} | get {t['get']}  "
                      f"my playoffs {_pp(t['dme'])}, theirs {_pp(t['dthem'])}")
@@ -319,10 +334,12 @@ def html(ctx) -> str:
                                      f"Bid ${w['bid']}{waiver_avail(w)} · playoffs {_pp(w['dplayoff'])}{waiver_risk(w)}", w["dpwin"])
                         for w in rec if not w.get("combo"))
         inner = "".join(f'<div class="t" style="font-size:13px;color:#374151;margin:0 0 6px">{escape(combo_line(w))}</div>'
-                        for w in (ctx.get("waivers") or []) if w.get("combo")) + inner
+                        for w in combos(ctx.get("waivers"), True)) + inner
         if ctx.get("waivers") is not None and not rec:
             inner += f'<div class="t" style="font-size:14px;color:#374151">{escape(no_waiver_line(ctx))}</div>'
         inner += "".join(f'<div class="m" style="font-size:12px;color:#9ca3af;margin-top:4px">Watch: {escape(watch_line(w))}</div>' for w in watch)
+        inner += "".join(f'<div class="m" style="font-size:12px;color:#9ca3af;margin-top:4px">Watch: {escape(combo_line(w))}; not worth it yet</div>'
+                         for w in combos(ctx.get("waivers"), False))
         for t in ctx.get("trades") or []:
             inner += (f'<div class="t" style="font-size:13px;color:#374151;margin-top:8px">{"★ " if t["flag"] else ""}Trade with {escape(t["team"])}: '
                       f'give {escape(t["give"])}, get {escape(t["get"])} · mine {_pp(t["dme"])}, theirs {_pp(t["dthem"])}</div>')

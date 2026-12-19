@@ -69,3 +69,22 @@ def test_lineup_header_says_no_changes_when_nothing_moves():
     moved = {"lineup": [dict(slot="PG", player="A", was="B", note="")]}
     assert em.lineup_title_note(same) == "no changes, leave it as is"
     assert em.lineup_title_note(moved) == "changes applied"
+
+
+def test_unrecommended_combo_is_a_watch_item_and_watch_lines_are_unique():
+    """Open item (Dec 16): an unrecommended 'Combo: claim ...' printed above 'No moves' read like an instruction,
+    and the same player showed up in two Watch lines (once per possible drop)."""
+    w1 = dict(add="Ann Able", drop="Bob Base", bid=0, waivers=False, dpwin=0.006, dplayoff=0.004, recommend=False)
+    w2 = dict(add="Ann Able", drop="Cal Core", bid=0, waivers=False, dpwin=0.005, dplayoff=0.004, recommend=False)
+    w3 = dict(add="Dee Dorn", drop="Bob Base", bid=0, waivers=False, dpwin=0.004, dplayoff=0.005, recommend=False)
+    combo = dict(combo=True, add="Eve (claim) + Ann (now)", drop="Bob Base", drop2="Cal Core", claim="Eve Eck", instant="Ann Able",
+                 bid=2, p_claim=0.5, dpwin=0.008, dplayoff=0.003, exp_dpwin=0.008, exp_dplayoff=0.003, waivers=True, recommend=False)
+    txt = em.text(dict(BASE, waivers=[w1, w2, w3, combo]))
+    sec = txt.split("WAIVERS & TRADES")[1]
+    lines = [l.strip() for l in sec.splitlines() if l.strip()]
+    no_moves = next(i for i, l in enumerate(lines) if l.startswith("No moves"))
+    assert not any(l.startswith("Combo:") for l in lines)                       # never a bare combo "instruction"
+    combo_i = next(i for i, l in enumerate(lines) if l.startswith("Watch: Combo: claim Eve Eck"))
+    assert combo_i > no_moves and lines[combo_i].endswith("not worth it yet")
+    watch_players = [l.split("Watch: ")[1].split(" (")[0] for l in lines if l.startswith("Watch:") and "Combo" not in l]
+    assert watch_players == ["Ann Able", "Dee Dorn"]
