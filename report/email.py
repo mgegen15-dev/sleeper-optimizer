@@ -12,6 +12,7 @@ PILL = {  # tag -> (background, text colour, label prefix)
     "RIDE": ("#f59e0b", "#ffffff", ""),
     "CAN'T LOCK": ("#e5e7eb", "#374151", ""),
     "BENCH": ("#f3f4f6", "#4b5563", ""),
+    "HELD": ("#dc2626", "#ffffff", ""),
 }
 GROUPS = [("LOCKED", "Locked"), ("OPEN", "Still open"), ("BENCH", "Bench"), ("IR", "IR")]
 
@@ -110,6 +111,8 @@ def lineup_rows(ctx):
             status = r.get("note") or ""
         if r.get("then"):
             status += f" · then {r['then']}"
+        if r.get("held"):
+            status += f" · {r['held']}"
         out.append(dict(slot=r["slot"], name=r["player"], status=status, was=r.get("was") or ""))
     return out
 
@@ -126,7 +129,10 @@ def lineup_title_note(ctx) -> str:
 # ------------------------------------------------------------------------------------------- text
 def text(ctx) -> str:
     s = ctx["snapshot"]
-    L = [f"WEEK {s['week']} · {ctx['date']} · {_mode_label(ctx).upper()}   vs {s['opp']}",
+    L = [w for w in ctx.get("score_check") or []]      # engine vs Sleeper score disagreement: always first
+    if L:
+        L.append("")
+    L += [f"WEEK {s['week']} · {ctx['date']} · {_mode_label(ctx).upper()}   vs {s['opp']}",
          f"{ctx['pwin'] * 100:.0f}% chance you win this week",
          f"Live {s['my_score']:.1f} - {s['opp_score']:.1f}   Projected final {s['my_ev']:.1f} – {s['opp_ev']:.1f} ({s['margin']:+.1f})", ""]
     if ctx.get("lineup"):
@@ -250,6 +256,11 @@ def html(ctx) -> str:
            '</style></head><body style="margin:0;background:#f2f3f6" class="bg">'
            '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="bg" style="background:#f2f3f6"><tr><td align="center" class="wrap" style="padding:16px">'
            '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif">']
+    # 0) engine vs Sleeper score disagreement: always first, above everything else
+    if ctx.get("score_check"):
+        out.append('<tr><td style="background:#dc2626;border-radius:12px;padding:12px 16px;color:#ffffff;font-size:14px;font-weight:700">'
+                   + "".join(f'<div style="margin:2px 0">{escape(w)}</div>' for w in ctx["score_check"])
+                   + '</td></tr><tr><td style="height:12px"></td></tr>')
     # 1) header
     out.append(
         '<tr><td style="background:#166534;background-image:linear-gradient(135deg,#166534,#0f3d24);border-radius:14px;padding:18px 18px 16px;color:#ffffff">'
@@ -304,7 +315,8 @@ def html(ctx) -> str:
     # 4) where every player stands
     rows = ctx.get("players") or []
     if rows:
-        legend = " ".join(_pill_html(dict(pill=k, pts=(43.0 if k == "LOCKED" else None))) for k in PILL)
+        legend = " ".join(_pill_html(dict(pill=k, pts=(43.0 if k == "LOCKED" else None))) for k in PILL
+                          if k != "HELD" or any(r["pill"] == "HELD" for r in rows))
         inner = f'<div style="margin:0 0 10px;line-height:2">{legend}</div>'
         for g, title in GROUPS:
             grp = [r for r in rows if r["group"] == g]

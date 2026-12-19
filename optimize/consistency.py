@@ -64,16 +64,19 @@ def reconcile(ctx, bar_pp=3.0):
         if name in displaced and name not in in_lineup:
             lr = displaced[name]
             pts = row.get("pts")
+            # pts is not None, never truthiness: 0.0 is a score Sleeper shows, None is no score at all
             if row.get("live"):
                 row["pill"] = "BENCH"
                 row["reason"] = (f"Out of {lr['slot']} tonight for {lr['player']}. His game is in progress: benching him "
-                                 f"now forfeits it" + (f" ({pts:.1f} so far)." if pts else "."))
-            elif pts:
+                                 f"now forfeits it" + (f" ({pts:.1f} so far)." if pts is not None else "."))
+            elif pts is not None:
                 row["pill"] = "BENCH"
                 row["reason"] = f"Out of {lr['slot']} tonight for {lr['player']}. Forfeits his {pts:.1f}."
             else:
                 row["pill"] = "SIT TONIGHT"
-                row["reason"] = (f"Out of {lr['slot']} tonight for {lr['player']}; no counting score on record for him."
+                as_of = f" as of {ctx['read_at']}" if ctx.get("read_at") else ""
+                row["reason"] = (f"Out of {lr['slot']} tonight for {lr['player']}; Sleeper shows no score for him in this "
+                                 f"slot{as_of}."
                                  + (f" Back in at {row['back_in']}." if row.get("back_in") else ""))
             row.pop("why_not_pull", None)
             if row.get("proof"):

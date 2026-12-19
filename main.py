@@ -146,6 +146,15 @@ def analyse(snap, cfg, mode, timings, state=None):
         snap.failures.append(f"'Also considered' analysis failed ({type(e).__name__})")
     timings["alternatives_s"] = round(time.time() - t_alt, 1)
     teams[rid] = me
+    # backstop: the engine's counting score per slot must match what Sleeper credits (Dec 19 2026: x=None vs 35)
+    from optimize import scorecheck as scc
+    try:
+        score_mismatches = scc.cross_check(snap, me.states, rid, W)
+    except Exception as e:
+        score_mismatches = []
+        snap.failures.append(f"Score cross-check failed ({type(e).__name__})")
+    if score_mismatches:
+        snap.failures.append(f"Score cross-check: {len(score_mismatches)} slot(s) disagree with Sleeper; bench calls for them held")
     timings["week_engine_s"] = round(time.time() - t, 1)
     pw = p_win(me.totals, opp.totals)
     margin = me.totals - opp.totals
@@ -376,6 +385,10 @@ def analyse(snap, cfg, mode, timings, state=None):
             snap.failures.append(f"Consistency check: {len(ctx['contradictions'])} conflict(s)")
     except Exception as e:
         snap.failures.append(f"Consistency check failed ({type(e).__name__})")
+    try:                                   # after reconcile: hold every bench/sit/DON'T for a flagged player
+        scc.apply(ctx, snap, score_mismatches)
+    except Exception as e:
+        snap.failures.append(f"Score cross-check hold failed ({type(e).__name__})")
     from optimize import journal as jr     # what this email predicted/recommended, graded by --mode review later
     try:
         ctx["_journal"] = jr.build_entry(snap, cfg, book, me, ctx, mode)
@@ -841,6 +854,7 @@ def build_view(snap, cfg, mode, me, book, locks, moves, in_lineup, lineup_date, 
             if d.choice == "ride" and snap.pname(d.pid) == name:
                 return callmap.get(name, {}).get("dpwin")
         return None
+    from optimize import scorecheck as _scc
     bench_by_name = {_re.match(r"bench (.+?)(:| tonight|$)", b).group(1): b for b in benches}
     lineup_rows_ = ctx.get("lineup") or []
     in_tn = {r_["player"] for r_ in lineup_rows_}
@@ -858,9 +872,14 @@ def build_view(snap, cfg, mode, me, book, locks, moves, in_lineup, lineup_date, 
         if y:
             bm = bench_by_name.pop(y, None)
             cost = bm.split("forfeits his ")[1] if bm and "forfeits his " in bm else None
-            live_y = any(s_.pid and snap.pname(s_.pid) == y and s_.in_progress is not None for s_ in me.states)
+            st_y = next((s_ for s_ in me.states if s_.pid and snap.pname(s_.pid) == y), None)
+            live_y = st_y is not None and st_y.in_progress is not None
+            # say what Sleeper shows for him in this slot (pts is not None: 0.0 is a score, None is none)
+            sp_y = _scc.sleeper_points(snap, rid, st_y.pid, index=st_y.index) if st_y is not None else None
+            as_of = snap.now.strftime("%I:%M %p").lstrip("0")
             none = (" (his game is in progress: benching him now forfeits it)" if live_y
-                    else f" (no counting score on record at {snap.now:%I:%M %p})")
+                    else f" (forfeits the {sp_y:.1f} Sleeper credits him in this slot as of {as_of})" if sp_y is not None and sp_y > 0
+                    else f" (Sleeper shows no score for him in this slot as of {as_of})")
             move_cards.append(dict(text=f"Move {x} into {slot}, {y} to bench"
                                    + (f" (forfeits his {cost})" if cost else none), dpwin=pp_for(y)))
         else:
