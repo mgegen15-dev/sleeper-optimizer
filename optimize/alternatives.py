@@ -114,6 +114,7 @@ def evaluate(snap, cfg, book, me, opp_totals, draws, values_ros: dict, max_fa: i
             c["se"] = paired(c["tot"], pick["tot"], opp_totals)[1] if pick.get("tot") is not None else 0.0
             c["tie"] = abs(c["delta"]) * 100 < TIE_PP
             m_ = game_model(book, c["pid"], _tonight(snap, c["pid"], day))[0]
+            c["ruled_out"] = m_.p_play <= 0.05
             if c["source"] == "FA":
                 c["reason"] = f"free agent: costs a roster spot (drop {c['drop']})"
             elif m_.p_play < 0.9:
@@ -170,7 +171,8 @@ def evaluate(snap, cfg, book, me, opp_totals, draws, values_ros: dict, max_fa: i
                            f"(ours {top.get('e_pts', 0):.1f} vs {pick.get('e_pts', 0):.1f}).")
         out.append(dict(all_options=all_bench + best_fa, tiebreak=tiebreak, sleeper_note=sl_note, slot=s.slot, slot_index=s.index, occupant=snap.pname(s.pid) if s.pid else None,
                         occupant_plays_tonight=bool(occupant_plays), moved=moved, pick=pick, runners_up=runners,
-                        best_alternative=None if moved else (runners[0] if runners else None)))
+                        # a ruled-out player is never the "best alternative" (Dec 19: "<Out player> (bench) into G")
+                        best_alternative=None if moved else next((c for c in runners if not c.get("ruled_out")), None)))
     return out
 
 
