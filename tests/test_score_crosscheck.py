@@ -212,9 +212,28 @@ def _analyse(monkeypatch, tmp_path, **kw):
     return snap, ctx, me
 
 
-def test_end_to_end_stale_look_is_caught_held_and_journaled(monkeypatch, tmp_path, capsys):
+def test_end_to_end_stale_look_no_longer_drops_the_score(monkeypatch, tmp_path):
+    """With the lock.py root fix, the Dec 19 stale look can't drop a score Sleeper credits: no alarm needed."""
+    _, ctx, me = _analyse(monkeypatch, tmp_path)
+    assert me.states[1].x == 35.0 and ctx["score_mismatches"] == []
+
+
+def test_end_to_end_mismatch_is_caught_held_and_journaled(monkeypatch, tmp_path, capsys):
+    """Backstop: if any future engine path drops a credited score, the email warns first and holds the bench."""
+    from optimize import lock as lk
+    real = lk.infer_slots
+
+    def dropping(*a, **k):
+        out = real(*a, **k)
+        for s in out:
+            if s.pid == "a2":
+                s.x, s.open_decision = None, False
+        return out
+    monkeypatch.setattr(lk, "infer_slots", dropping)
+    from optimize import montecarlo as mc
+    monkeypatch.setattr(mc, "infer_slots", dropping)
     snap, ctx, me = _analyse(monkeypatch, tmp_path)
-    assert me.states[1].pid == "a2" and me.states[1].x is None          # the engine's (wrong) read
+    assert me.states[1].pid == "a2" and me.states[1].x is None          # the simulated wrong read
     assert [(m["pid"], m["sleeper"]) for m in ctx["score_mismatches"]] == [("a2", 35.0)]
     txt = em.text(ctx)
     assert txt.startswith(f"SCORE CHECK FAILED: engine has no score for {BANKED} (UTIL), Sleeper credits 35.0")
