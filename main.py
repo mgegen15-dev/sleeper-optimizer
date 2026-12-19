@@ -491,6 +491,22 @@ def clock(g, today):
     return t if g.date == today else f"{g.tip:%a} {t}"
 
 
+def _ruled_out(book, pid, g):
+    """He won't play this game (news-adjusted P(play) <= 0.05, the planner's own cutoff)."""
+    from data.news import game_model
+    try:
+        return game_model(book, pid, g)[0].p_play <= 0.05
+    except Exception:
+        return False
+
+
+def _ruled_out_on(snap, book, pid, date):
+    if not date:
+        return False
+    p, g = tonight_p_play(snap, book, pid, date)
+    return g is not None and p is not None and p <= 0.05
+
+
 def tonight_p_play(snap, book, pid, date):
     """(P(play), game) for pid's unstarted game on `date` (None, None if he has none). Uses the news-adjusted
     per-game model; falls back to the player's base P(play)."""
@@ -820,6 +836,11 @@ def build_view(snap, cfg, mode, me, book, locks, moves, in_lineup, lineup_date, 
                       f"Goes in for his {clock(g_in, today)} game.")
         else:
             reason = f"Next game {clock(g, today)}." if g else "No games left this week."
+        if g is not None and _ruled_out(book, pid, g):   # Dec 19: "Next game 7:00 PM" for a player ruled out tonight
+            nxt_ok = next((x for x in snap.week_games(team_) if not x.started and x.date > g.date
+                           and not _ruled_out(book, pid, x)), None) if team_ else None
+            reason = f"Ruled out for his {clock(g, today)} game." + (f" Next game he can play: {clock(nxt_ok, today)}."
+                                                                     if nxt_ok else " No playable games left this week.")
         rows.append(dict(group="BENCH", slot="BN", name=name, pill="BENCH", pts=None, reason=reason))
     # DON'T cards: tempting swaps that would bench an unlocked starter whose score still counts
     bench_tonight = [p for p in map(str, r["players"]) if p not in starters and p not in reserve and p not in in_lineup
@@ -829,7 +850,8 @@ def build_view(snap, cfg, mode, me, book, locks, moves, in_lineup, lineup_date, 
         d = dec.get(s.pid)
         if not s.pid or s.locked or s.x is None or s.index in frozen_idx or d is None or d.choice == "ride":
             continue
-        cands = [p for p in bench_tonight if eligible(s.slot, snap.players.get(p, {}).get("fantasy_positions"))]
+        cands = [p for p in bench_tonight if eligible(s.slot, snap.players.get(p, {}).get("fantasy_positions"))
+                 and not _ruled_out_on(snap, book, p, lineup_date)]       # never a "tempting swap" he can't play
         if not cands:
             continue
         best = max(cands, key=lambda p: book.get(p).mu)
