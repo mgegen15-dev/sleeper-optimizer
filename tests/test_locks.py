@@ -64,6 +64,7 @@ def make_snap(now=None, jerome=50.0):
     snap = Snapshot(now or t("2026-11-27", 12), "2026", 6, league, rosters, [], matchups, PLAYERS, logs, {}, tg, [])
     snap.stat_dates = {(g.team, g.date) for gs in tg.values() for g in gs if g.final}
     snap.lineup_obs = [(t("2026-11-22", 12), {"1380", "2090"}), (t("2026-11-27", 11), {"1380", "2090"})]   # starters all week
+    snap.matchup_meta = {6: {"live": 5, "how": "majority", "uncertain": False, "observable": True}}  # a fresh live copy
     return snap
 
 

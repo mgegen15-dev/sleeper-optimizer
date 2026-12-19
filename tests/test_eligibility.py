@@ -74,3 +74,20 @@ def test_hold_blocks_slot_until_next_game():
     early = [st for st in hold.slots[s.index].seq if st.game.date < s.next_game.date]
     assert early == []
     assert bench.ev >= hold.ev - 1e-9 or True   # bench frees the slot; value comparison is the solver's job
+
+
+def test_stale_copy_after_tip_does_not_make_game_ineligible():
+    """Moved in before tip, then a stale (pre-move) copy is served after tip: it must not be recorded, so the
+    game stays eligible. The same lineup from a fresh live copy is recorded and does make it ineligible."""
+    cfg = cfg_no_manual()
+    snap = make_snap(now=t("2026-11-25", 19, 5))                        # 5 min after the MEM tip
+    snap.matchups[6][0]["starters"] = ["1380"]                         # the old copy: 2090 on the bench
+    state = {"lineup_obs": {"6": [{"t": t("2026-11-25", 18, 58).isoformat(), "starters": ["1380", "2090"]}]}}
+    snap.matchup_meta = {6: {"live": 5, "how": "last stable", "uncertain": False, "observable": False}}
+    el.observe(snap, cfg, state)
+    el.apply(snap, cfg, state, {"weeks": {}})
+    assert len(state["lineup_obs"]["6"]) == 1 and "2090" not in snap.ineligible
+    snap.matchup_meta = {6: {"live": 5, "how": "majority", "uncertain": False, "observable": True}}
+    el.observe(snap, cfg, state)
+    el.apply(snap, cfg, state, {"weeks": {}})
+    assert "2090" in snap.ineligible
