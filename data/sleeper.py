@@ -118,7 +118,10 @@ class SleeperClient:
             stable.write_text(json.dumps(data), encoding="utf-8")
             if cnt < len(seen):
                 self.failures.append(f"matchups week {week}: {len(set(seen))} versions in {len(seen)} requests; used the majority ({cnt}/{len(seen)})")
-        elif current and (getattr(self, "live_games", False) or _only_scores_differ([json.loads(v) for v in seen])):
+        elif current and not stable.exists() and (getattr(self, "live_games", False) or _only_scores_differ([json.loads(v) for v in seen])):
+            # Dec 19: with 5 different copies in 5 requests, "newest by request order" served a bogus copy (two LOCKED
+            # slots at wrong values, P(win) 50% vs ~71%). The last majority copy is safer; this branch only runs
+            # when there is none.
             # The week being played, in a lock-in league: an unlocked slot's score is his LATEST game, which can be
             # LOWER than the one it replaced, so neither "highest total" nor an hours-old stable copy is the newest.
             # Only this run's live copies count; cached ones carry no request order.
@@ -126,6 +129,7 @@ class SleeperClient:
         elif stable.exists():
             data = json.loads(stable.read_text(encoding="utf-8"))
             how = "last stable"
+            uncertain = current           # an hours-old copy is no evidence of where anyone sits now
             self.failures.append(f"matchups week {week}: no majority ({cnt}/{len(seen)} best of {len(set(seen))} versions); "
                                  f"used the last stable version")
         elif _only_scores_differ([json.loads(v) for v in seen]):

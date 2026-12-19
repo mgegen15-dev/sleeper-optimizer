@@ -177,7 +177,7 @@ def test_ambiguous_our_entry_returns_stable_and_is_uncertain(tmp_path, monkeypat
     c = client(tmp_path, monkeypatch, [a, b, a, b, x], stable=stable)
     d = c.matchups_consensus("L", 6)
     assert d == stable
-    assert "uncertain" in c.failures[-1]
+    assert "last stable" in c.failures[-1]
     assert c.matchup_meta[6]["observable"] is False and c.matchup_meta[6]["uncertain"] is True
     state = {}
     el.observe(snap_from(c, d), CFG, state)
@@ -191,3 +191,13 @@ def test_previous_week_score_only_flap_still_uses_total(tmp_path, monkeypatch):
     c.current_week = 7
     d = c.matchups_consensus("L", 6)
     assert next(m for m in d if m["roster_id"] == ME)["points"] == 14
+
+
+def test_current_week_prefers_last_majority_copy_over_newest_when_copies_all_differ(tmp_path, monkeypatch):
+    """Dec 19: 5 versions in 5 requests; 'newest by request order' served a bogus copy. With a stable (last
+    majority) copy on file, use it, and don't record a lineup look from it."""
+    seq = [copy_(POST, p) for p in (10, 12, 14, 11, 13)]
+    stable = copy_(POST, 9)
+    c = client(tmp_path, monkeypatch, seq, stable=stable)
+    d = c.matchups_consensus("L", 6)
+    assert d == stable and c.matchup_meta[6]["uncertain"] is True and c.matchup_meta[6]["observable"] is False

@@ -42,6 +42,11 @@ def cross_check(snap, states, rid, week) -> list[dict]:
     A slot whose game is in progress with no engine score is not flagged: Sleeper's number is then the live game,
     which the engine deliberately leaves out of x (the email already says benching him forfeits it).
     Returns [dict(pid, slot, index, engine, sleeper, reason)]; empty slots are skipped."""
+    # Only a majority copy is a fair referee: when Sleeper's copies flap (5 versions in 5 requests), any single
+    # copy's numbers can be wrong, including for locked slots (Dec 19 false alarm).
+    meta = (getattr(snap, "matchup_meta", None) or {}).get(int(week)) if week is not None else None
+    if meta is not None and (meta.get("uncertain") or meta.get("how") not in ("majority", "plain request", "per-team majority")):
+        return []
     out = []
     for st in states:
         if not st.pid:
