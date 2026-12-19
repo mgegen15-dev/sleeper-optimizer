@@ -178,17 +178,41 @@ def test_feed_diff_names_fields_not_values():
 def test_matchup_consensus_takes_newest_when_only_scores_flap(tmp_path):
     """Dec 17 2026 review: week 9 copies differed only in points / players_points / starters_points on most
     teams (stats posting), so neither whole nor per-team majority existed and the engine used 'the most common'.
-    Scores only rise as games finish: take the copy with the highest total."""
+    PR #23 then took the copy with the highest total, assuming scores only rise. In a lock-in league they don't:
+    an unlocked slot counts his LATEST game, which can be lower, so the older copy can have the higher total.
+    For the week being played: the newest LIVE copy by request order (when no version comes back after being
+    replaced), else our team's majority among live copies, else uncertain."""
     from data.sleeper import SleeperClient
     c = SleeperClient(tmp_path)
+    c.my_roster_id = 1
     (tmp_path / "matchups").mkdir()
+
+    def live_get(versions):
+        def get(url, fname, max_age_h=0):
+            c.fetched[fname] = "live"
+            return next(versions)
+        return get
+    # each copy moves forward, the last one has a LOWER total than an earlier one: request order wins, not the total
     copies = [(10, 5), (12, 5), (12, 7), (14, 9), (11, 6)]
     versions = iter([[{"roster_id": 1, "points": a, "starters_points": [a]}, {"roster_id": 2, "points": b, "starters_points": [b]}]
                      for a, b in copies])
-    c.get = lambda url, fname, max_age_h=0: next(versions)
+    c.get = live_get(versions)
     d = c.matchups_consensus("L", 9)                       # no stable copy for week 9 yet
-    assert {m["roster_id"]: m["points"] for m in d} == {1: 14, 2: 9}
-    assert "used the newest" in c.failures[-1]
+    assert {m["roster_id"]: m["points"] for m in d} == {1: 11, 2: 6}
+    assert "used the newest" in c.failures[-1] and "highest total" not in c.failures[-1]
+    # copies flap back and forth (order unreliable): our team's majority among the live copies
+    copies = [(10, 5), (14, 9), (10, 5), (14, 9), (10, 8)]
+    versions = iter([[{"roster_id": 1, "points": a, "starters_points": [a]}, {"roster_id": 2, "points": b, "starters_points": [b]}]
+                     for a, b in copies])
+    c.get = live_get(versions)
+    d = c.matchups_consensus("L", 11)
+    assert {m["roster_id"]: m["points"] for m in d} == {1: 10, 2: 8}
+    assert "our team's majority" in c.failures[-1]
+    # cached copies (failed requests) carry no request order: no 'newest' pick from them
+    versions = iter([[{"roster_id": 1, "points": a, "starters_points": [a]}] for a in (10, 12, 14, 11, 13)])
+    c.get = lambda url, fname, max_age_h=0: next(versions)
+    c.matchups_consensus("L", 12)
+    assert "used the newest" not in c.failures[-1] and "uncertain" in c.failures[-1]
     # a roster/starters change is not a score-only difference: the old fallback still applies
     versions = iter([[{"roster_id": 1, "points": 1, "starters": [s]}] for s in ("a", "b", "c", "a", "d")])
     c.get = lambda url, fname, max_age_h=0: next(versions)

@@ -77,7 +77,11 @@ class SleeperClient:
     def matchups_consensus(self, lid, week, tries: int = 5):
         """Sleeper's matchup endpoint serves DIFFERENT versions of the same week on consecutive requests.
         Fetch `tries` cache-busted copies and use a version only if a strict majority agree. Otherwise
-        fall back to the last version that did have a majority (saved as ..._stable.json) and flag it."""
+        fall back to the last version that did have a majority (saved as ..._stable.json) and flag it.
+
+        Records `self.matchup_meta[week]` = {live, how, uncertain, observable}: `observable` is True only when
+        our own lineup in the returned data comes from this run's live copies and every live copy agrees on
+        it. Only then may it be recorded as a lineup observation (data/eligibility.observe)."""
         import collections
         import random
         seen, old = [], []
@@ -87,10 +91,15 @@ class SleeperClient:
             if d is not None:
                 # a failed request returns the copy an EARLIER run cached under this name: it must not vote
                 (seen if self.fetched.get(fname) == "live" else old).append(json.dumps(sorted(d, key=lambda m: m["roster_id"]), sort_keys=True))
+        live = list(seen)           # this run's fresh copies, in request order
         seen = seen or old          # nothing live at all: the cached copies are all there is (each is flagged above)
         stable = self.cache / f"matchups/week_{week}_stable.json"
         if not seen:
-            return self.matchups(lid, week)
+            data = self.matchups(lid, week)
+            one = [json.dumps(sorted(data, key=lambda m: m["roster_id"]), sort_keys=True)] \
+                if data is not None and self.fetched.get(f"matchups/week_{week}.json") == "live" else []
+            self._note_matchup(week, data, one, "plain request")
+            return data
         best, cnt = collections.Counter(seen).most_common(1)[0]
         if cnt * 2 <= len(seen):
             merged = _per_team_majority([json.loads(v) for v in seen])
@@ -99,33 +108,80 @@ class SleeperClient:
                 self.failures.append(f"matchups week {week}: {len(set(seen))} versions in {len(seen)} requests; "
                                      f"no full-copy majority, used each team's majority entry")
                 (self.cache / f"matchups/week_{week}.json").write_text(json.dumps(merged), encoding="utf-8")
+                self._note_matchup(week, merged, live, "per-team majority")
                 return merged
             self.__dict__.setdefault("unstable_weeks", set()).add(int(week))
+        current = week == getattr(self, "current_week", week)
+        how, uncertain = "majority", False
         if cnt * 2 > len(seen):
             data = json.loads(best)
             stable.write_text(json.dumps(data), encoding="utf-8")
             if cnt < len(seen):
                 self.failures.append(f"matchups week {week}: {len(set(seen))} versions in {len(seen)} requests; used the majority ({cnt}/{len(seen)})")
-        elif getattr(self, "live_games", False) and week == getattr(self, "current_week", week):
-            data = json.loads(seen[-1])
-            self.failures.append(f"matchups week {week}: {len(set(seen))} versions in {len(seen)} requests while games are live; used the newest")
+        elif current and (getattr(self, "live_games", False) or _only_scores_differ([json.loads(v) for v in seen])):
+            # The week being played, in a lock-in league: an unlocked slot's score is his LATEST game, which can be
+            # LOWER than the one it replaced, so neither "highest total" nor an hours-old stable copy is the newest.
+            # Only this run's live copies count; cached ones carry no request order.
+            data, how, uncertain = self._current_week_pick(week, live, stable, best, cnt, len(seen))
         elif stable.exists():
             data = json.loads(stable.read_text(encoding="utf-8"))
+            how = "last stable"
             self.failures.append(f"matchups week {week}: no majority ({cnt}/{len(seen)} best of {len(set(seen))} versions); "
                                  f"used the last stable version")
         elif _only_scores_differ([json.loads(v) for v in seen]):
-            # copies differ only in scores: Sleeper is serving older and newer snapshots while stats post.
-            # Scores only go up as games finish, so the copy with the most total points is the newest.
+            # a finished week: copies differ only in scores while stats post; take the copy with the most points
             data = max((json.loads(v) for v in seen), key=lambda d: sum(float(m.get("points") or 0) for m in d))
+            how = "highest total"
             stable.write_text(json.dumps(data), encoding="utf-8")
             self.failures.append(f"matchups week {week}: no majority ({cnt}/{len(seen)}), no stable copy; copies differ only in "
-                                 f"scores, used the newest (highest total)")
+                                 f"scores, used the highest total")
         else:
             data = json.loads(best)
+            how = "most common"
             self.failures.append(f"matchups week {week}: no majority ({cnt}/{len(seen)}) and no stable copy; used the most common - numbers may be off"
                                  f" (copies differ in: {_diff_fields([json.loads(v) for v in seen])})")
         (self.cache / f"matchups/week_{week}.json").write_text(json.dumps(data), encoding="utf-8")
+        self._note_matchup(week, data, live, how, uncertain)
         return data
+
+    def _current_week_pick(self, week, live, stable, best, cnt, n):
+        """No majority for the week being played. 1) the newest live copy when request order is reliable (no
+        version comes back after being replaced); 2) else the strict-majority entry for OUR roster among the live
+        copies (latest copy carrying it); 3) else our entry is uncertain: the stable copy (or the most common)."""
+        head = f"matchups week {week}: no majority ({cnt}/{n})"
+        if _request_order_reliable(live):
+            self.failures.append(f"{head}; copies change in request order, used the newest of {len(live)} live copies")
+            return json.loads(live[-1]), "newest live", False
+        rid = getattr(self, "my_roster_id", None)
+        if live and rid is not None:
+            import collections
+            ours = [json.dumps(next((m for m in json.loads(v) if m["roster_id"] == rid), None), sort_keys=True) for v in live]
+            entry, k = collections.Counter(ours).most_common(1)[0]
+            if json.loads(entry) is not None and k * 2 > len(live):
+                pick = max(i for i, e in enumerate(ours) if e == entry)
+                self.failures.append(f"{head}; live copies flap, used our team's majority entry ({k}/{len(live)} live copies)")
+                return json.loads(live[pick]), "our majority", False
+        if stable.exists():
+            self.failures.append(f"{head}; our team's entry is uncertain ({len(live)} live copies disagree, order unreliable): "
+                                 f"used the last stable version, lineup not recorded")
+            return json.loads(stable.read_text(encoding="utf-8")), "uncertain: last stable", True
+        self.failures.append(f"{head}; our team's entry is uncertain ({len(live)} live copies disagree, order unreliable) "
+                             f"and no stable copy: used the most common - numbers may be off, lineup not recorded")
+        return json.loads(best), "uncertain: most common", True
+
+    def _note_matchup(self, week, data, live, how, uncertain=False):
+        """Provenance of the week's served copy. `observable`: our lineup in `data` is what EVERY live copy of
+        this run shows (a copy cached by an earlier run, the stable copy, or a lineup still flapping between
+        copies is not evidence of where a player sat right now)."""
+        rid = getattr(self, "my_roster_id", None)
+        def ours(d):
+            m = next((x for x in d or [] if x.get("roster_id") == rid), None)
+            return None if m is None else [str(p) for p in m.get("starters") or []]
+        lineups = [ours(json.loads(v)) for v in live]
+        observable = (not uncertain and rid is not None and bool(lineups) and lineups[0] is not None
+                      and all(x == lineups[0] for x in lineups) and ours(data) == lineups[0])
+        self.__dict__.setdefault("matchup_meta", {})[int(week)] = dict(live=len(live), how=how, uncertain=uncertain,
+                                                                      observable=observable)
 
     def transactions(self, lid, week):
         return self.get(f"{APP}/league/{lid}/transactions/{week}", f"transactions_week_{week}.json")
@@ -171,6 +227,15 @@ def _per_team_majority(versions):
             return None
         out.append(json.loads(entry))
     return out
+
+
+def _request_order_reliable(copies) -> bool:
+    """True when this run's live copies (in request order) only ever move forward: once a version is replaced it
+    never comes back. Then the last copy is the newest. A, A, B, C -> True; A, B, A -> False; none -> False."""
+    if not copies:
+        return False
+    runs = [c for i, c in enumerate(copies) if i == 0 or c != copies[i - 1]]
+    return len(runs) == len(set(runs))
 
 
 def _diff_fields(versions) -> str:
