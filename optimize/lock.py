@@ -274,7 +274,8 @@ def apply_api(snap, st: SlotState, game_id, tg, logs, api_points: float, mine: b
         g = next((x for x in tg if str(x.game_id) == str(game_id)), None)
         lg = next((x for x in logs if g is not None and x.date == g.date), None)
         st.locked, st.open_decision, st.lock_source = True, False, "sleeper"
-        st.x = api_points if api_points > 0 else (lg.fp if lg else api_points)   # Sleeper's own number first
+        # the locked game's stat line is fixed; the matchup copy's number can come from a flapping copy (Dec 19)
+        st.x = lg.fp if lg else api_points
         st.note = f"locked {g.date if g else game_id} (Sleeper)"
         return
     if st.locked:            # inference said locked, Sleeper says not: the counting game was the last one he

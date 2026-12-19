@@ -250,3 +250,12 @@ def test_end_to_end_no_alarm_when_engine_agrees(monkeypatch, tmp_path):
     _, ctx, me = _analyse(monkeypatch, tmp_path, stale_look=False)
     assert me.states[1].x == 35.0
     assert ctx["score_mismatches"] == [] and "SCORE CHECK FAILED" not in em.text(ctx)
+
+
+def test_no_cross_check_against_a_flapping_copy():
+    """Dec 19 false alarm: a non-majority copy showed a locked slot at 0; it is no fair referee."""
+    from types import SimpleNamespace as NS
+    from optimize import scorecheck as sc2
+    st = NS(pid="z1", x=32.5, slot="SF", index=0, in_progress=None, next_game=None)
+    snap = NS(matchup_meta={9: dict(how="newest live", uncertain=False)})
+    assert sc2.cross_check(snap, [st], 10, 9) == []

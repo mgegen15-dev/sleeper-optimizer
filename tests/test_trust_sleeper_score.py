@@ -131,13 +131,15 @@ def test_stats_pending_score_survives_a_pre_tip_bench_look():
 
 
 # ---------------------------------------------------------------- 2d: Sleeper lock map uses Sleeper's number
-def test_api_lock_uses_sleepers_points():
+def test_api_lock_uses_the_locked_games_stat_line():
+    """Dec 19: a flapping matchup copy showed two LOCKED slots at wrong values (38 -> 26, 32.5 -> 0); the locked
+    game's stat line is fixed, so it wins over the copy's number."""
     games = [g("AAA", "A0", 16, 18), g("AAA", "A2", 20, 18, False, False)]
     obs = [(t(16, 17, 50), {WALT, BENCHY}), (t(16, 21), {WALT, BENCHY})]
     snap = snap_for(games, [(16, 30.5)], 30.0, obs, now=t(17, 10))    # stat correction not in Sleeper yet
     snap.api_locks = {10: {WALT: "A0"}, 8: {}}
     s = walt(snap)
-    assert s.locked and s.lock_source == "sleeper" and s.x == 30.0
+    assert s.locked and s.lock_source == "sleeper" and s.x == 30.5
 
 
 # ---------------------------------------------------------------- 2e: pre-tip bench look can't flip a lock
