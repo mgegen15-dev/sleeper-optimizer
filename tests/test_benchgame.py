@@ -11,15 +11,24 @@ CFG["locks"]["ineligible"] = {}
 
 
 def test_bench_game_does_not_count_or_lock():
-    snap = make_snap()
-    # Jerome's 11/25 game: our first lineup check (after that game) shows him on the BENCH
+    """A real bench game: Sleeper credits nothing in his slot (starters_points 0). Our looks explain why.
+    (This used to give Sleeper 50.0 for him and expect our looks to delete it; Dec 18 2026 showed our looks can be
+    wrong, so a score Sleeper credits is never deleted by them - see tests/test_trust_sleeper_score.py.)"""
     state = {"lineup_obs": {"6": [{"t": t("2026-11-26", 12).isoformat(), "starters": ["1380"]},
                                   {"t": t("2026-11-27", 12).isoformat(), "starters": ["1380", "2090"]}]}}
+    snap = make_snap()
+    snap.matchups[6][0]["starters_points"] = [65.0, 0.0]
+    # Jerome's 11/25 game: our first lineup check (after that game) shows him on the BENCH
     el.apply(snap, CFG, state, {"weeks": {}})
     s = {x.pid: x for x in infer_slots(snap, 10)}
     assert s["2090"].x is None and not s["2090"].open_decision and not s["2090"].lockable
     assert "bench" in s["2090"].note
     assert s["1380"].x == 65.0 and s["1380"].open_decision               # starting all along: still counts
+    # same looks, but Sleeper credits his 50.0: Sleeper wins on the score; our bench sighting only costs the lock
+    snap = make_snap()
+    el.apply(snap, CFG, state, {"weeks": {}})
+    s = {x.pid: x for x in infer_slots(snap, 10)}["2090"]
+    assert s.x == 50.0 and s.open_decision and not s.lockable
 
 
 def test_played_as_starter_rules():
