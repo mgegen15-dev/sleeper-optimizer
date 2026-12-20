@@ -160,3 +160,34 @@ def test_pre_tip_bench_look_contradicted_after_tip_does_not_unlock():
 def test_bench_before_and_after_tip_still_means_unlocked_not_lockable():
     s = walt(_later_game_obs(after_tip_starting=False))
     assert s.x == 30.0 and not s.locked and not s.lockable
+
+
+# ---------------------------------------------------------------- Dec 20: every copy credits a locked slot differently
+def _locked_snap(slot_values):
+    games = [g("AAA", "A0", 16, 18), g("AAA", "A2", 20, 18, False, False)]
+    obs = [(t(16, 17, 50), {WALT, BENCHY}), (t(16, 21), {WALT, BENCHY})]
+    snap = snap_for(games, [(16, 30.5)], 0.0, obs, now=t(17, 10))
+    snap.api_locks = {10: {WALT: "A0"}, 8: {}}
+    snap.matchup_meta = {WK: dict(how="last stable", uncertain=True, slot_values={f"0:{WALT}": slot_values})}
+    return snap
+
+
+def test_locked_slot_uses_sleepers_number_when_every_copy_agrees():
+    """Dec 20: a slot locked to a 32.5 game was credited 0 in all 5 live copies; Sleeper's scoreboard counts 0."""
+    s = walt(_locked_snap([0.0] * 5))
+    assert s.locked and s.x == 0.0 and "Sleeper credits 0.0" in s.note
+
+
+def test_locked_slot_keeps_stat_line_when_copies_flap():
+    s = walt(_locked_snap([0.0, 30.5, 0.0, 30.5, 30.5]))
+    assert s.locked and s.x == 30.5
+
+
+def test_cross_check_uses_unanimous_copies_even_when_served_copy_is_stale():
+    from types import SimpleNamespace as NS
+    from optimize import scorecheck as sc
+    snap = NS(matchup_meta={9: dict(how="last stable", uncertain=True, slot_values={"0:z1": [0.0, 0.0, 0.0]})},
+              players={"z1": {"team": "AAA"}}, week_games=lambda team, w=None: [])
+    st = NS(pid="z1", x=32.5, slot="SF", index=0, in_progress=None, next_game=None)
+    out = sc.cross_check(snap, [st], 10, 9)
+    assert [(m["engine"], m["sleeper"]) for m in out] == [(32.5, 0.0)]

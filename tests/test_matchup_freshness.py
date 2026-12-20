@@ -201,3 +201,11 @@ def test_current_week_prefers_last_majority_copy_over_newest_when_copies_all_dif
     c = client(tmp_path, monkeypatch, seq, stable=stable)
     d = c.matchups_consensus("L", 6)
     assert d == stable and c.matchup_meta[6]["uncertain"] is True and c.matchup_meta[6]["observable"] is False
+
+
+def test_meta_records_each_slot_value_across_live_copies(tmp_path, monkeypatch):
+    seq = [copy_(POST, p) for p in (10, 12, 14, 11, 13)]
+    c = client(tmp_path, monkeypatch, seq)
+    c.matchups_consensus("L", 6)
+    sv = c.matchup_meta[6]["slot_values"]
+    assert sv and all(len(v) == 5 for v in sv.values())

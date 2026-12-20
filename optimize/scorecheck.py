@@ -27,6 +27,15 @@ def sleeper_points(snap, rid, pid, week=None, index=None):
     return float(pts[i] or 0) if i < len(pts) else 0.0
 
 
+def unanimous(snap, week, index, pid, min_copies=3):
+    """Sleeper's score for this slot if EVERY live copy of this run agrees on it (at least `min_copies`), else None."""
+    meta = (getattr(snap, "matchup_meta", None) or {}).get(int(week)) if week is not None else None
+    vals = ((meta or {}).get("slot_values") or {}).get(f"{index}:{pid}") or []
+    if len(vals) >= min_copies and max(vals) - min(vals) <= TOL:
+        return vals[0]
+    return None
+
+
 def _live(snap, st, week):
     if getattr(st, "in_progress", None) is not None:
         return True
@@ -45,13 +54,17 @@ def cross_check(snap, states, rid, week) -> list[dict]:
     # Only a majority copy is a fair referee: when Sleeper's copies flap (5 versions in 5 requests), any single
     # copy's numbers can be wrong, including for locked slots (Dec 19 false alarm).
     meta = (getattr(snap, "matchup_meta", None) or {}).get(int(week)) if week is not None else None
-    if meta is not None and (meta.get("uncertain") or meta.get("how") not in ("majority", "plain request", "per-team majority")):
-        return []
+    trusted_copy = meta is None or (not meta.get("uncertain") and meta.get("how") in ("majority", "plain request", "per-team majority"))
     out = []
     for st in states:
         if not st.pid:
             continue
-        sp = sleeper_points(snap, rid, st.pid, week, index=st.index)
+        # a value every live copy agrees on is a fair referee even when the copies flap elsewhere
+        sp = unanimous(snap, week, st.index, st.pid)
+        if sp is None:
+            if not trusted_copy:
+                continue
+            sp = sleeper_points(snap, rid, st.pid, week, index=st.index)
         if sp is None:
             sp = 0.0                     # Sleeper doesn't start him in any slot: it credits him nothing
         x = st.x
