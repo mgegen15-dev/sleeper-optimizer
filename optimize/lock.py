@@ -274,8 +274,16 @@ def apply_api(snap, st: SlotState, game_id, tg, logs, api_points: float, mine: b
         g = next((x for x in tg if str(x.game_id) == str(game_id)), None)
         lg = next((x for x in logs if g is not None and x.date == g.date), None)
         st.locked, st.open_decision, st.lock_source = True, False, "sleeper"
-        # the locked game's stat line is fixed; the matchup copy's number can come from a flapping copy (Dec 19)
+        # the locked game's stat line is fixed; the matchup copy's number can come from a flapping copy (Dec 19).
+        # But when EVERY live copy credits something else, that is what Sleeper counts (Dec 20: a locked slot
+        # credited 0 in all 5 copies while its game's stat line was 32.5): Sleeper's scoreboard wins.
         st.x = lg.fp if lg else api_points
+        from optimize.scorecheck import unanimous
+        u = unanimous(snap, snap.week, st.index, st.pid)
+        if u is not None and abs(u - st.x) > 0.05:
+            st.note = f"locked {g.date if g else game_id} (Sleeper); Sleeper credits {u:.1f}, not the game's {st.x:.1f} - using Sleeper"
+            st.x = u
+            return
         st.note = f"locked {g.date if g else game_id} (Sleeper)"
         return
     if st.locked:            # inference said locked, Sleeper says not: the counting game was the last one he

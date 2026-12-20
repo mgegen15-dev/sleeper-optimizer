@@ -184,8 +184,18 @@ class SleeperClient:
         lineups = [ours(json.loads(v)) for v in live]
         observable = (not uncertain and rid is not None and bool(lineups) and lineups[0] is not None
                       and all(x == lineups[0] for x in lineups) and ours(data) == lineups[0])
+        # per-slot credited score across this run's live copies: a value every copy agrees on is Sleeper's real number
+        # even when the copies flap elsewhere (Dec 20: every copy credited a locked slot 0, two others flapped)
+        slot_vals = {}
+        for v in live:
+            e = next((x for x in json.loads(v) if x.get("roster_id") == rid), None)
+            if not e:
+                continue
+            for i, (p, sp) in enumerate(zip(e.get("starters") or [], e.get("starters_points") or [])):
+                if p not in (None, "0", 0):
+                    slot_vals.setdefault(f"{i}:{p}", []).append(float(sp or 0))
         self.__dict__.setdefault("matchup_meta", {})[int(week)] = dict(live=len(live), how=how, uncertain=uncertain,
-                                                                      observable=observable)
+                                                                      observable=observable, slot_values=slot_vals)
 
     def transactions(self, lid, week):
         return self.get(f"{APP}/league/{lid}/transactions/{week}", f"transactions_week_{week}.json")
