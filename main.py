@@ -1101,6 +1101,40 @@ def ingest_locks(snap, cfg, a, persist=True):
     return notes
 
 
+def lock_debug(snap, cfg):
+    """ENCRYPTED review only (never logs): what Sleeper reports for each of our slots next to what the engine reads,
+    so a disagreement (Dec 19-20: Sleeper live total 114.5 below the engine's banked locks) can be traced."""
+    from optimize.lock import infer_slots
+    rid, W = cfg["roster_id"], snap.week
+    m = snap.matchup(rid, W) or {}
+    api = ((getattr(snap, "api_locks", None) or {}).get(rid)) if getattr(snap, "api_locks", None) is not None else None
+    copies = []
+    for i in range(8):
+        f = Path(cfg["cache_dir"]) / f"matchups/week_{W}_try{i}.json"
+        if f.exists():
+            try:
+                d = json.loads(f.read_text(encoding="utf-8"))
+                e = next((x for x in d if x.get("roster_id") == rid), {})
+                copies.append(dict(points=e.get("points"), starters=e.get("starters"), starters_points=e.get("starters_points")))
+            except Exception:
+                pass
+    slots = []
+    for st in infer_slots(snap, rid):
+        team = snap.players.get(st.pid, {}).get("team") if st.pid else None
+        gid = (api or {}).get(st.pid) if st.pid else None
+        g = next((x for x in snap.week_games(team, W) if str(x.game_id) == str(gid)), None) if gid and team else None
+        slots.append(dict(index=st.index, slot=st.slot, pid=st.pid, name=snap.pname(st.pid) if st.pid else None,
+                          engine_x=st.x, locked=st.locked, lock_source=st.lock_source, note=st.note,
+                          api_game_id=gid, api_game_date=g.date if g else None,
+                          logs=[(x.date, x.fp) for x in snap.logs.get(st.pid, []) if x.week == W] if st.pid else [],
+                          team_games=[(x.date, str(x.game_id), x.final) for x in snap.week_games(team, W)] if team else []))
+    return dict(week=W, served=dict(points=m.get("points"), starters=m.get("starters"), starters_points=m.get("starters_points"),
+                                    players_points={k: v for k, v in (m.get("players_points") or {}).items()
+                                                    if k in set(map(str, m.get("starters") or []))}),
+                meta=(getattr(snap, "matchup_meta", None) or {}).get(int(W)), api_locks_available=api is not None,
+                live_copies=copies, slots=slots)
+
+
 def run_review(cfg, state, now, a, t0):
     """Grade the journal against final results; write the report ENCRYPTED to review_out/ (league data never
     goes to logs or git in the clear). Once a day, after rc.after_hour CT, unless --force."""
@@ -1124,6 +1158,10 @@ def run_review(cfg, state, now, a, t0):
                          for p in snap.roster(cfg["roster_id"])["players"]]
     except Exception as e:
         rep["ir_error"] = type(e).__name__
+    try:
+        rep["lock_debug"] = lock_debug(snap, cfg)
+    except Exception as e:
+        rep["lock_debug_error"] = type(e).__name__
     pub = ROOT / rc.get("pubkey", "review_pubkey.pem")
     out = ROOT / rc.get("out_dir", "review_out")
     out.mkdir(exist_ok=True)
