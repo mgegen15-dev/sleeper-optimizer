@@ -172,10 +172,11 @@ def _locked_snap(slot_values):
     return snap
 
 
-def test_locked_slot_uses_sleepers_number_when_every_copy_agrees():
-    """Dec 20: a slot locked to a 32.5 game was credited 0 in all 5 live copies; Sleeper's scoreboard counts 0."""
+def test_locked_slot_keeps_lock_game_even_when_every_copy_shows_latest_game():
+    """Dec 20 forensics: the public scoreboard feed can ignore a lock in every copy (showing the latest, missed game
+    as 0) while the lock map is right. The lock game's stat line wins; the note says what the feed shows."""
     s = walt(_locked_snap([0.0] * 5))
-    assert s.locked and s.x == 0.0 and "Sleeper credits 0.0" in s.note
+    assert s.locked and s.x == 30.5 and "ignores the lock" in s.note
 
 
 def test_locked_slot_keeps_stat_line_when_copies_flap():
@@ -191,3 +192,6 @@ def test_cross_check_uses_unanimous_copies_even_when_served_copy_is_stale():
     st = NS(pid="z1", x=32.5, slot="SF", index=0, in_progress=None, next_game=None)
     out = sc.cross_check(snap, [st], 10, 9)
     assert [(m["engine"], m["sleeper"]) for m in out] == [(32.5, 0.0)]
+    # the same slot in Sleeper's lock map is scored from the locked game: the feed is no referee for it
+    st.lock_source = "sleeper"
+    assert sc.cross_check(snap, [st], 10, 9) == []

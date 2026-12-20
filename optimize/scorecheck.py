@@ -59,6 +59,10 @@ def cross_check(snap, states, rid, week) -> list[dict]:
     for st in states:
         if not st.pid:
             continue
+        # a slot in Sleeper's lock map is scored from the locked game; the public scoreboard feed is known to ignore
+        # locks at random (Dec 20), so it is no referee for those slots
+        if getattr(st, "lock_source", "") == "sleeper":
+            continue
         # a value every live copy agrees on is a fair referee even when the copies flap elsewhere
         sp = unanimous(snap, week, st.index, st.pid)
         if sp is None:
