@@ -338,18 +338,14 @@ SCENARIOS = [
     # locked. RIGHT: p3 x=24.0 unlocked and NO warning (Sleeper's number is known; nothing is wrong to warn about).
     Sc("D1_unanimous_unlocked_slot_stale_served", "D", FLAP_STARTERS, ["p5"], FLAP_GAMES, FLAP_LOGS,
        copies=UNANIMOUS_P3, stable=STALE_P3, locks=FLAP_LOCKS,
-       expect=FLAP_EXPECT, obs=FLAP_OBS, now=t(20, 10),
-       xfail="infer_slots reads the served (stale stable) copy's 16.0 for p3; the unanimous 24.0 is only used for "
-             "locked slots, so x=16.0 and the SCORE CHECK fires (caught, but the engine plans on a wrong number)"),
+       expect=FLAP_EXPECT, obs=FLAP_OBS, now=t(20, 10)),
 
     # D2. Same with the lock API down: the stale 16.0 matches p3's Dec 17 game and a later game is final, so a lock
     # gets inferred. Every copy says 24.0, which is his later Dec 19 game: he was not locked. RIGHT: p3 24.0,
     # unlocked, no warning.
     Sc("D2_unanimous_unlocked_slot_stale_served_lock_api_down", "D", FLAP_STARTERS, ["p5"], FLAP_GAMES, FLAP_LOGS,
        copies=UNANIMOUS_P3, stable=STALE_P3, locks=None,
-       expect={"p3": (24.0, False)}, obs=FLAP_OBS, now=t(20, 10),
-       xfail="engine infers a lock of p3's Dec 17 game (16.0) from the stale stable copy; every live copy credits "
-             "24.0 (Dec 19), which proves no lock. SCORE CHECK fires"),
+       expect={"p3": (24.0, False)}, obs=FLAP_OBS, now=t(20, 10)),
 
     # D3. Locked slot with a stale served copy: p4 locked Dec 18 (33.5); the stable copy still shows 46.0 (Dec 14),
     # every live copy 33.5. RIGHT: p4 33.5 locked, no warning.

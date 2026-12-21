@@ -77,6 +77,14 @@ def infer_slots(snap, rid: int, week: int | None = None, reported: dict | None =
             out.append(st)
             continue
         sp = float((m.get("starters_points") or [0] * len(slots))[i] or 0)
+        if W == snap.week:
+            # the served copy can be an hours-old "last stable" file while every live copy of this run agrees on a
+            # newer number: that number is the slot's current score. (A locked slot is still scored from Sleeper's
+            # lock map in apply_api below: the feed can ignore locks, Dec 20.)
+            from optimize.scorecheck import unanimous
+            u = unanimous(snap, W, i, pid)
+            if u is not None:
+                sp = float(u)
         team = snap.players.get(pid, {}).get("team")
         tg = snap.week_games(team, W) if team else []
         logs = [g for g in snap.logs.get(pid, []) if g.week == W]
