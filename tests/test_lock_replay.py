@@ -441,8 +441,6 @@ def test_replay_E_ruled_out_bench_player_never_an_option(tmp_path, monkeypatch):
     assert row["pill"] == "BENCH" and "Ruled out" in row["reason"]
 
 
-@pytest.mark.xfail(strict=True, reason="[E] the ruled-out player is still listed in a move card's 'Also considered' "
-                                       "line as a priced option (win % and '+0.0, tie' against the pick)")
 def test_replay_E_ruled_out_bench_player_not_in_also_considered(tmp_path, monkeypatch):
     snap, ctx = _analyse_e(tmp_path, monkeypatch, out=True)
     name = snap.pname("p3")
