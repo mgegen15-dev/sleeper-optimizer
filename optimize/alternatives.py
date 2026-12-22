@@ -126,6 +126,8 @@ def evaluate(snap, cfg, book, me, opp_totals, draws, values_ros: dict, max_fa: i
                 c["reason"] = f"lower E tonight ({c['e_pts']:.1f} vs {pick.get('e_pts', 0):.1f})"
             else:
                 c["reason"] = "lower P(win) once the rest of the week is re-planned"
+        # a ruled-out player is never an option, not even a priced runner-up ("+0.0, tie" for a player who can't play)
+        rest = [c for c in rest if not c.get("ruled_out")]
         idle = [dict(pid=p, name=snap.pname(p), source="bench", drop=None, pwin=None, delta=None, se=None, tie=False,
                      reason="no game tonight" + (f"; used {later_use[p][0][5:]} in {later_use[p][1]}" if p in later_use else ""))
                 for p in bench_idle if eligible(s.slot, inp["positions"].get(p) or snap.players.get(p, {}).get("fantasy_positions"))]
