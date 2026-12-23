@@ -305,10 +305,7 @@ SCENARIOS = [
     Sc("B4_flapping_unlocked_slot_stale_stable", "B", FLAP_STARTERS, ["p5"], FLAP_GAMES, FLAP_LOGS,
        copies=[[41.5, 62.0, 24.0, 33.5], [27.5, 62.0, 16.0, 33.5], [27.5, 62.0, 24.0, 33.5],
                [41.5, 62.0, 16.0, 33.5], [41.5, 62.0, 24.0, 33.5]],
-       stable=STALE_P3, locks=FLAP_LOCKS, expect=FLAP_EXPECT, obs=FLAP_OBS, now=t(20, 10),
-       xfail="engine takes p3's 16.0 from the stale stable copy; the lock map then only unlocks it, so x stays 16.0 "
-             "instead of his latest game (24.0)",
-       silent="p3 is not unanimous across copies and the served copy is uncertain, so the cross-check skips it"),
+       stable=STALE_P3, locks=FLAP_LOCKS, expect=FLAP_EXPECT, obs=FLAP_OBS, now=t(20, 10)),
 
     # ========================================================= C: lock mapped to an early game, copies say 0
     # C1. Lock map pins p1 to his Dec 14 game (stat line 31.0), later team games final without him (no stat lines),
