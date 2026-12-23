@@ -85,6 +85,17 @@ def infer_slots(snap, rid: int, week: int | None = None, reported: dict | None =
             u = unanimous(snap, W, i, pid)
             if u is not None:
                 sp = float(u)
+            else:
+                # copies disagree on a slot that Sleeper's lock map says is NOT locked: an unlocked starter counts his
+                # latest game, so if any live copy credits that game's score, that is the slot's score (a stale served
+                # copy can still show the game it replaced)
+                api_map = ((getattr(snap, "api_locks", None) or {}).get(rid))
+                if api_map is not None and pid not in api_map:
+                    from optimize.scorecheck import slot_values
+                    vals = slot_values(snap, W, i, pid)
+                    wk_logs = sorted((g for g in snap.logs.get(pid, []) if g.week == W), key=lambda g: g.date)
+                    if vals and wk_logs and any(abs(v - wk_logs[-1].fp) <= 0.05 for v in vals):
+                        sp = float(wk_logs[-1].fp)
         team = snap.players.get(pid, {}).get("team")
         tg = snap.week_games(team, W) if team else []
         logs = [g for g in snap.logs.get(pid, []) if g.week == W]

@@ -27,6 +27,12 @@ def sleeper_points(snap, rid, pid, week=None, index=None):
     return float(pts[i] or 0) if i < len(pts) else 0.0
 
 
+def slot_values(snap, week, index, pid) -> list:
+    """Every live copy's credited score for this slot in this run (may be empty)."""
+    meta = (getattr(snap, "matchup_meta", None) or {}).get(int(week)) if week is not None else None
+    return list(((meta or {}).get("slot_values") or {}).get(f"{index}:{pid}") or [])
+
+
 def unanimous(snap, week, index, pid, min_copies=3):
     """Sleeper's score for this slot if EVERY live copy of this run agrees on it (at least `min_copies`), else None."""
     meta = (getattr(snap, "matchup_meta", None) or {}).get(int(week)) if week is not None else None
