@@ -130,6 +130,7 @@ def lineup_title_note(ctx) -> str:
 def text(ctx) -> str:
     s = ctx["snapshot"]
     L = [w for w in ctx.get("score_check") or []]      # engine vs Sleeper score disagreement: always first
+    L += [w for w in ctx.get("status_change") or []]   # who changed, on a status-change email
     if L:
         L.append("")
     L += [f"WEEK {s['week']} · {ctx['date']} · {_mode_label(ctx).upper()}   vs {s['opp']}",
@@ -260,6 +261,10 @@ def html(ctx) -> str:
     if ctx.get("score_check"):
         out.append('<tr><td style="background:#dc2626;border-radius:12px;padding:12px 16px;color:#ffffff;font-size:14px;font-weight:700">'
                    + "".join(f'<div style="margin:2px 0">{escape(w)}</div>' for w in ctx["score_check"])
+                   + '</td></tr><tr><td style="height:12px"></td></tr>')
+    if ctx.get("status_change"):
+        out.append('<tr><td style="background:#b45309;border-radius:12px;padding:12px 16px;color:#ffffff;font-size:14px;font-weight:700">'
+                   + "".join(f'<div style="margin:2px 0">{escape(w)}</div>' for w in ctx["status_change"])
                    + '</td></tr><tr><td style="height:12px"></td></tr>')
     # 1) header
     out.append(
