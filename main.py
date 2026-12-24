@@ -1024,6 +1024,21 @@ def ruled_out_recs(snap, cfg, state, items=None):
     return out
 
 
+def status_change_lines(snap, keys) -> list[str]:
+    """One line per player whose status change triggered this email ('pid:date' = ruled out, 'pid:date:up' = cleared)."""
+    out = []
+    for k in keys or []:
+        parts = str(k).split(":")
+        if len(parts) < 2:
+            continue
+        name = snap.pname(parts[0])
+        if len(parts) > 2 and parts[2] == "up":
+            out.append(f"STATUS CHANGE: {name} is no longer listed Out for {parts[1]}; the lineup below reconsiders him.")
+        else:
+            out.append(f"STATUS CHANGE: {name} has been ruled out for {parts[1]} since the last email; the lineup below replaces him.")
+    return out
+
+
 def decide_auto(snap, cfg, state):
     """-> (mode, finals_to_mark, label). See optimize/schedule.py for the rules."""
     from optimize import schedule as sch
@@ -1044,6 +1059,7 @@ def decide_auto(snap, cfg, state):
     hit = ruled_out_recs(snap, cfg, state) + cleared_recs(snap, cfg, state)
     if hit:
         state.setdefault("status_alerts", []).extend(hit)
+        state["status_change_now"] = list(hit)
         return "pregame", [], "status-change"
     # pickup / claim deadlines from the last analysed run: alert >= 45 min before, once each
     for d in state.get("deadlines", []) or []:
@@ -1257,6 +1273,8 @@ def _main(argv=None):
                 save_state(cfg, state)    # keeps lineup observations (lock eligibility); cached, not committed
             return 0
     ctx, me = analyse(snap, cfg, mode, timings, state)
+    if label == "status-change":
+        ctx["status_change"] = status_change_lines(snap, state.pop("status_change_now", []))
     if mode == "postgame" and label != "lock-window" and not ctx["locks"] and not ctx["moves"]:
         print("[postgame] nothing to send (no open calls)")
         state.setdefault("finals_alerted", []).extend(finals)
