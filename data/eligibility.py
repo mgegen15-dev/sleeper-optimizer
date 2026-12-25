@@ -105,5 +105,16 @@ def apply(snap, cfg, state, store):
             merged.setdefault(pid, set()).update(g)
     snap.ineligible = merged
     starters = {str(p) for p in (snap.matchup(cfg["roster_id"]) or {}).get("starters") or []}
-    return [f"{snap.pname(p)}: current game not lockable ({'manual' if p in man else 'seen benched after tip'})"
-            for p in merged if p in starters]
+    return [not_lockable_note(snap, p, merged[p], p in man) for p in merged if p in starters]
+
+
+def not_lockable_note(snap, pid, gids, manual_: bool) -> str:
+    """Name WHICH game can't be locked: an earlier game's lost eligibility says nothing about tonight's game
+    (Dec 19: "current game not lockable" printed before his tip referred to an earlier game)."""
+    why = "manual" if manual_ else "seen benched after tip"
+    if "*" in gids:
+        return f"{snap.pname(pid)}: no game this week can be locked ({why})"
+    team = snap.players.get(pid, {}).get("team")
+    dates = sorted(g.date for g in (snap.week_games(team) if team else []) if str(g.game_id) in gids)
+    which = ", ".join(d[5:] for d in dates) if dates else "an earlier game"
+    return f"{snap.pname(pid)}: {which} game not lockable ({why})"
