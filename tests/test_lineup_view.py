@@ -389,3 +389,28 @@ def test_property_sweep_cases_1_6_7():
         except AssertionError as e:
             bad.append((seed, "case6/7", str(e)[:160]))
     assert not bad, f"{len(bad)} violations, first: {bad[:3]}"
+
+
+# ------------------------------------------------------------------------------------------------ held starters
+def held_setup(choice):
+    """SG holds a counting 35.0 and plays again tomorrow; bench guard Ben plays tonight and fits the slot."""
+    sched = dict(BASE_SCHED, T2=[TOMORROW], T7=[TONIGHT])
+    chains = ident_chains()
+    chains[1] = [("sg", TOMORROW)]
+    snap, me, book, wd = build(CUR, chains, players=dict(BASE_PLAYERS), sched=sched, mu={"bg": 30.0},
+                               states_extra={1: dict(x=35.0, open_decision=True)})
+    me.decisions = [SimpleNamespace(slot_index=1, pid="sg", x=35.0, choice=choice)]
+    return snap, me, run(snap, me, book, wd)
+
+
+def test_starter_the_plan_holds_is_not_benched_for_a_free_shot():
+    snap, me, out = held_setup("hold")
+    assert out["lineup"][1]["player"] == name("sg") and "holding 35.0" in out["lineup"][1]["note"]
+    assert out["moves"] == [], out["moves"]
+    check_invariants(snap, me, out)
+
+
+def test_starter_the_plan_benches_still_gives_way():
+    snap, me, out = held_setup("ride")
+    assert out["lineup"][1]["player"] == name("bg")
+    check_invariants(snap, me, out)

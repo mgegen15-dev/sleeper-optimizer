@@ -604,6 +604,14 @@ def build_tonight_lineup(snap, me, book, rid, wdates):
         used.add(p)
         if shot:
             tonight.add(p)
+    # The plan chose to keep these starters in: their score stands until their next tip (and is what counts if they are
+    # ruled out of it). Seating someone over them forfeits that score, an option the plan already priced as worse, so
+    # it is not a "free" shot (Dec 26 2026: the email benched two such starters for bench players).
+    held = {d.slot_index: d.x for d in me.decisions or [] if d.choice == "hold" and d.x is not None}
+    for k in open_idx:
+        stt = me.states[k]
+        if k in held and free(stt.pid) and not plays_tn(stt.pid):
+            take(k, stt.pid, False)
     for level in range(1, 6):
         for k in open_idx:
             if k in pick:
@@ -644,6 +652,7 @@ def build_tonight_lineup(snap, me, book, rid, wdates):
             out_tn = bool(p) and plays_on(p, lineup_date)      # has a game tonight but is ruled out for it
             row.update(player=(snap.pname(p) if p else "any player w/o game tonight"), lock="—",
                        note=(f"ruled out tonight; placeholder, nobody else can play {sp.slot} tonight" if out_tn
+                             else f"keep in, holding {held[k]:.1f}; no game tonight" if k in held and p == stt.pid
                              else "no game tonight"))
         if p and p != stt.pid:
             changed.append((sp.slot, p, stt))
