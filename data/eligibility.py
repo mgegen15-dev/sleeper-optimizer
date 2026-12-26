@@ -21,6 +21,7 @@ def observe(snap, cfg, state):
     be hours old: stamping it with snap.now could record "benched after tip" for a player moved in before tip
     and drop his counting score for good. Skipping a look only loses evidence; a wrong one is permanent."""
     rid = cfg["roster_id"]
+    _observe_opponent(snap, rid, state)
     m = snap.matchup(rid)
     if not m:
         return
@@ -31,14 +32,38 @@ def observe(snap, cfg, state):
                                  f"{meta.get('live', 0)} live copies)")
         return
     obs = state.setdefault("lineup_obs", {}).setdefault(str(snap.week), [])
-    starters = [str(p) for p in m.get("starters") or [] if p not in (None, "0")]
+    _record(obs, m.get("starters"), snap.now)
+    _prune(state["lineup_obs"], snap.week)
+
+
+def _record(obs, starters, now):
+    starters = [str(p) for p in starters or [] if p not in (None, "0")]
     if not obs or obs[-1]["starters"] != starters:
-        obs.append({"t": snap.now.isoformat(), "starters": starters})
+        obs.append({"t": now.isoformat(), "starters": starters})
     else:
-        obs[-1]["seen"] = snap.now.isoformat()     # same lineup still in place at this run (needed at tip time)
-    for w in list(state["lineup_obs"]):
-        if int(w) < snap.week - 1:
-            del state["lineup_obs"][w]
+        obs[-1]["seen"] = now.isoformat()     # same lineup still in place at this run (needed at tip time)
+
+
+def _prune(by_week, week):
+    for w in list(by_week):
+        if int(w) < week - 1:
+            del by_week[w]
+
+
+def _observe_opponent(snap, rid, state):
+    """Record this week's opponent's starters when every live copy agrees on them, so a stale scoreboard score for
+    one of his starters can be told from a game that starter really sat out."""
+    meta = (getattr(snap, "matchup_meta", None) or {}).get(int(snap.week)) or {}
+    try:
+        opp = snap.opponent_rid(rid)
+    except Exception:       # no matchup this week
+        return
+    starters = (meta.get("agreed_starters") or {}).get(opp)
+    if not starters:
+        return
+    weeks = state.setdefault("opp_obs", {})
+    _record(weeks.setdefault(str(snap.week), {}).setdefault(str(opp), []), starters, snap.now)
+    _prune(weeks, snap.week)
 
 
 def expand(raw) -> list:
@@ -97,6 +122,7 @@ def apply(snap, cfg, state, store):
     raw = list(seed) + state.get("lineup_obs", {}).get(str(snap.week), [])
     snap.lineup_obs = expand(raw)
     snap.lineup_spans = spans(raw)
+    snap.opp_looks = {int(r): (expand(o), spans(o)) for r, o in ((state.get("opp_obs") or {}).get(str(snap.week)) or {}).items()}
     obs = from_observations(snap, cfg, state)
     man = manual(snap, cfg, store)
     merged = {}

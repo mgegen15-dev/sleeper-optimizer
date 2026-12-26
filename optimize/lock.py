@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 from model.distributions import ModelBook, expected_max
 
@@ -55,6 +56,45 @@ class SlotState:
     lockable: bool = True         # False: the counting game is ineligible for lock-in (benched since it began)
     conflict: str = ""            # reported lock contradicted by API evidence
     note: str = ""
+    feed_overruled: bool = False  # x is his latest game although Sleeper's served scoreboard copy shows another score
+
+
+def slot_score(snap, rid, week, index, pid, sp, mine) -> tuple[float, bool]:
+    """(score credited to this slot, True if it overrules the scoreboard copy we were served).
+    The public scoreboard feed serves stale copies at random, sometimes in the majority (Dec 26 2026: 3 of 5 copies
+    showed a starter's previous game, and the email told the user to bench him on that number). So for a player the
+    lock map shows as NOT locked:
+      1. the feed shows one of his EARLIER games this week, but our lineup looks prove he was starting at his latest
+         game's tip -> that latest game's stat line is the score (a number matching no stat line is newer, not stale);
+      2. else any live copy credits his latest game -> that game (a stale copy can't know a newer score);
+      3. else the score every live copy agrees on, else the served copy.
+    Locked players keep the feed's value here; apply_api then scores them from the locked game."""
+    from optimize.scorecheck import TOL, slot_values, unanimous
+    u = unanimous(snap, week, index, pid)
+    fallback = float(u) if u is not None else sp
+    api_map = (getattr(snap, "api_locks", None) or {}).get(rid)
+    if api_map is None or pid in api_map:
+        return fallback, False
+    logs = sorted((g for g in snap.logs.get(pid, []) if g.week == week), key=lambda g: g.date)
+    if not logs:
+        return fallback, False
+    latest = logs[-1]
+    team = snap.players.get(pid, {}).get("team")
+    game = next((g for g in (snap.week_games(team, week) if team else []) if g.date == latest.date), None)
+    credited = any(abs(v - latest.fp) <= TOL for v in slot_values(snap, week, index, pid))
+    proven = game is not None and game.final and played_as_starter(_looks(snap, rid, mine), pid, game) is True
+    stale = any(abs(g.fp - fallback) <= TOL for g in logs[:-1])
+    if credited or (proven and stale):
+        return float(latest.fp), abs(latest.fp - sp) > TOL
+    return fallback, False
+
+
+def _looks(snap, rid, mine):
+    """Our recorded looks at this roster's starters, in the shape played_as_starter() reads."""
+    if mine:
+        return snap
+    obs, spans = (getattr(snap, "opp_looks", None) or {}).get(rid, ([], []))
+    return SimpleNamespace(lineup_obs=obs, lineup_spans=spans, now=snap.now)
 
 
 def infer_slots(snap, rid: int, week: int | None = None, reported: dict | None = None,
@@ -78,24 +118,7 @@ def infer_slots(snap, rid: int, week: int | None = None, reported: dict | None =
             continue
         sp = float((m.get("starters_points") or [0] * len(slots))[i] or 0)
         if W == snap.week:
-            # the served copy can be an hours-old "last stable" file while every live copy of this run agrees on a
-            # newer number: that number is the slot's current score. (A locked slot is still scored from Sleeper's
-            # lock map in apply_api below: the feed can ignore locks, Dec 20.)
-            from optimize.scorecheck import unanimous
-            u = unanimous(snap, W, i, pid)
-            if u is not None:
-                sp = float(u)
-            else:
-                # copies disagree on a slot that Sleeper's lock map says is NOT locked: an unlocked starter counts his
-                # latest game, so if any live copy credits that game's score, that is the slot's score (a stale served
-                # copy can still show the game it replaced)
-                api_map = ((getattr(snap, "api_locks", None) or {}).get(rid))
-                if api_map is not None and pid not in api_map:
-                    from optimize.scorecheck import slot_values
-                    vals = slot_values(snap, W, i, pid)
-                    wk_logs = sorted((g for g in snap.logs.get(pid, []) if g.week == W), key=lambda g: g.date)
-                    if vals and wk_logs and any(abs(v - wk_logs[-1].fp) <= 0.05 for v in vals):
-                        sp = float(wk_logs[-1].fp)
+            sp, st.feed_overruled = slot_score(snap, rid, W, i, pid, sp, mine)
         team = snap.players.get(pid, {}).get("team")
         tg = snap.week_games(team, W) if team else []
         logs = [g for g in snap.logs.get(pid, []) if g.week == W]

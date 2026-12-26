@@ -16,6 +16,10 @@ from optimize.montecarlo import build_plan, p_win, simulate_plan, team_inputs
 TIE_PP = 0.5
 
 
+def fa_label(drop):
+    return f"FA, drop {drop}" if drop else "FA, no drop needed"
+
+
 def _tonight(snap, pid, day):
     team = snap.players.get(pid, {}).get("team")
     return next((g for g in snap.week_games(team) if g.date == day and not g.started), None) if team else None
@@ -52,6 +56,8 @@ def evaluate(snap, cfg, book, me, opp_totals, draws, values_ros: dict, max_fa: i
     bench = [p for p in map(str, r["players"]) if p not in reserve and p not in starters and _tonight(snap, p, day)]
     bench_idle = [p for p in map(str, r["players"]) if p not in reserve and p not in starters and not _tonight(snap, p, day)]
     droppable = [p for p in map(str, r["players"]) if p not in reserve and p not in starters]
+    from optimize.waivers import open_spots
+    free_spot = open_spots(snap, rid) > 0
     fas = []
     for p in free_agents(snap):
         g = _tonight(snap, p, day)
@@ -76,15 +82,15 @@ def evaluate(snap, cfg, book, me, opp_totals, draws, values_ros: dict, max_fa: i
         for p in fas:
             if not eligible(s.slot, snap.players.get(p, {}).get("fantasy_positions")):
                 continue
-            drop = min((d for d in droppable if d != p), key=lambda d: values_ros.get(d, 0.0), default=None)
-            if drop is None:
+            drop = None if free_spot else min((d for d in droppable if d != p), key=lambda d: values_ros.get(d, 0.0), default=None)
+            if drop is None and not free_spot:
                 continue
             roster = [x for x in map(str, r["players"]) if x != drop] + [p]
             inp_f = team_inputs(snap, rid, roster_override=roster)
             pw, ev, tot = run(inp_f, s.index, p, bench_occ)
             from optimize.waivers import waiver_status
             ws = waiver_status(snap, p, cfg)
-            cands.append(dict(pid=p, name=snap.pname(p), source="FA", drop=snap.pname(drop), pwin=pw, ev=ev, tot=tot,
+            cands.append(dict(pid=p, name=snap.pname(p), source="FA", drop=(snap.pname(drop) if drop else None), pwin=pw, ev=ev, tot=tot,
                               until=ws["until"].strftime("%I:%M %p").lstrip("0") if ws.get("until") else None))
         if not cands:
             continue
@@ -116,7 +122,8 @@ def evaluate(snap, cfg, book, me, opp_totals, draws, values_ros: dict, max_fa: i
             m_ = game_model(book, c["pid"], _tonight(snap, c["pid"], day))[0]
             c["ruled_out"] = m_.p_play <= 0.05
             if c["source"] == "FA":
-                c["reason"] = f"free agent: costs a roster spot (drop {c['drop']})"
+                c["reason"] = (f"free agent: costs a roster spot (drop {c['drop']})" if c["drop"] else
+                               "free agent: fits your open roster spot, no drop needed")
             elif m_.p_play < 0.9:
                 c["reason"] = f"{snap.players.get(c['pid'], {}).get('injury_status') or 'questionable'}, {m_.p_play * 100:.0f}% to play"
             elif c["pid"] in later_use:
@@ -179,7 +186,7 @@ def evaluate(snap, cfg, book, me, opp_totals, draws, values_ros: dict, max_fa: i
 
 
 def describe(c, pick_name=None):
-    src = "bench" if c["source"] == "bench" else f"FA, drop {c['drop']}"
+    src = "bench" if c["source"] == "bench" else fa_label(c["drop"])
     tie = " (tie)" if c.get("tie") else ""
     return f"{c['name']} ({src}) {c['pwin'] * 100:.1f}% ({c['delta'] * 100:+.1f}pp){tie}"
 
@@ -286,6 +293,8 @@ def why_not_pull(snap, cfg, book, me, opp_totals, draws, values_ros: dict | None
         # (an injured star is worth 0 THIS week but must not be the drop), then by this week's expected points
         droppable = sorted((p for p in map(str, r_["players"]) if p not in reserve_ and p not in starters_ and p not in planned),
                            key=lambda p: (values_ros.get(p, 0.0) if values_ros else 0.0, book.get(p).mu * book.get(p).p_play))
+        from optimize.waivers import open_spots
+        free_spot = open_spots(snap, rid) > 0
         best_fa = None
         fa_pool = []
         for p in free_agents(snap):
@@ -297,9 +306,9 @@ def why_not_pull(snap, cfg, book, me, opp_totals, draws, values_ros: dict | None
             m_, f_ = game_model(book, p, g_)
             fa_pool.append((m_.expected(f_), p, g_))
         for _, p, g_ in sorted(fa_pool, key=lambda z: z[0], reverse=True)[:3]:
-            if not droppable:
+            if not droppable and not free_spot:
                 break
-            drop = droppable[0]
+            drop = None if free_spot else droppable[0]
             roster = [x for x in map(str, r_["players"]) if x != drop] + [p]
             inp3 = _pulled(team_inputs(snap, rid, roster_override=roster), s.pid)
             inp3["pinned"] = {**inp3["pinned"], (p, g_.date): s.index}
@@ -309,7 +318,7 @@ def why_not_pull(snap, cfg, book, me, opp_totals, draws, values_ros: dict | None
             d3, se3 = paired(keep, t3, opp_totals)
             if best_fa is None or d3 < best_fa["keep_minus"]:
                 best_fa = dict(name=snap.pname(p), tip=g_.tip.strftime("%I:%M %p").lstrip("0") if g_.tip else g_.date,
-                               keep_minus=d3, se=se3, drop=snap.pname(drop))
+                               keep_minus=d3, se=se3, drop=(snap.pname(drop) if drop else None))
         out[s.pid] = dict(keep_minus_pull=d, se=se, current=cur, in_progress=s.in_progress is not None,
                           replacement=rep, pull_better=beats(-d, se), best_fa=best_fa,
                           self_refill=bool(nxt and nxt.pid == s.pid),

@@ -69,6 +69,9 @@ def cross_check(snap, states, rid, week) -> list[dict]:
         # locks at random (Dec 20), so it is no referee for those slots
         if getattr(st, "lock_source", "") == "sleeper":
             continue
+        # scored from his latest game's stat line because the served scoreboard copy is stale: that copy is no referee
+        if getattr(st, "feed_overruled", False):
+            continue
         # a value every live copy agrees on is a fair referee even when the copies flap elsewhere
         sp = unanimous(snap, week, st.index, st.pid)
         if sp is None:

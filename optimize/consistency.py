@@ -49,7 +49,8 @@ def reconcile(ctx, bar_pp=3.0):
             notes.append(f"dropped pull card for {c['out']}: only the best alternative is shown")
     if best:
         slot = next(r["slot"] for r in lineup if r["player"] == best["out"])
-        how = f"pick up {best['in']} (drop {best['drop']})" if best.get("drop") else f"use {best['in']} from your bench"
+        how = (f"pick up {best['in']} ({'drop ' + best['drop'] if best.get('drop') else 'no drop needed'})"
+               if best.get("kind") == "pull_fa" else f"use {best['in']} from your bench")
         best = dict(best, kind="optional",
                     text=f"Optional, instead of the lineup above: {how} and start him at {slot} over {best['out']} "
                          f"before his {best.get('tip', '')} tip")

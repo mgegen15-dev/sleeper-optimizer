@@ -25,6 +25,14 @@ def free_agents(snap):
             if p.get("team") and p.get("active", True) and pid not in rostered and p.get("sport", "nba") == "nba"]
 
 
+def open_spots(snap, rid) -> int:
+    """Empty roster spots (IR players don't take one): this many pickups need no drop."""
+    r = snap.roster(rid)
+    reserve = set(map(str, r.get("reserve") or []))
+    active = sum(str(p) not in reserve for p in r.get("players") or [])
+    return max(0, len(snap.league["roster_positions"]) - active)
+
+
 def claim_deadline(ws: dict):
     """When a claim must be in: Sleeper's exact waiver_clears_at when we have it (it can fall later the
     same day, e.g. 6 PM CT), else the night before the clear date."""
@@ -77,9 +85,12 @@ def evaluate(snap, cfg, book, book_ros, me_week, opp_week, season, base_po, toda
     frozen_p = {s.pid for s in me_week.states if s.locked}
     droppable = [p for p in r["players"] if p not in reserve and p not in frozen_p
                  and not (wc["protect_starters_today"] and p in today_lineup)]
-    if not droppable:
+    spots = open_spots(snap, rid)
+    if not droppable and not spots:
         return []
-    drop = min(droppable, key=lambda p: value_ros.get(p, 0.0))
+    # an empty roster spot is always the cheapest: nobody has to go
+    drops = [None] * spots + sorted(droppable, key=lambda p: value_ros.get(p, 0.0))
+    drop = drops[0]
     fas = [p for p in free_agents(snap) if book.get(p).gp >= wc["min_gp"]]
     fas.sort(key=lambda p: -book.get(p).mu)
     fas = fas[: wc["candidates"]]
@@ -105,7 +116,7 @@ def evaluate(snap, cfg, book, book_ros, me_week, opp_week, season, base_po, toda
             return any((pj.get(g.date) or 0.0) >= min_pts for g in (snap.week_games(team) if team else []) if not g.started)
         elig = [p for p in r["players"] if p not in reserve and p not in frozen_p and p not in today_lineup
                 and allowed.get(snap.players.get(p, {}).get("injury_status") or "", 0) and not still_projected(p)]
-        if elig:
+        if elig and not spots:       # with an empty spot there is nothing to make room for
             stash = min(elig, key=lambda p: value_ros.get(p, 0.0) * book.get(p).p_play)
 
     def run(cand, n, use_ir=False):
@@ -148,34 +159,66 @@ def evaluate(snap, cfg, book, book_ros, me_week, opp_week, season, base_po, toda
             bid = int(max(wc["faab_min_bid"], min(raw, wc["faab_max_frac"] * budget)))
             p_claim = claim_probability(snap, cfg, bid)
         # a claim may fail: judge it on its expected gain
-        rec = (dpo * p_claim * 100 >= wc["drop_threshold_playoff_pp"] or dpw * p_claim * 100 >= wc["drop_threshold_pwin_pp"])
+        # a pickup that costs nobody a roster spot only has to beat noise, not the bar for giving a player up
+        bar_po, bar_pw = ((wc["free_spot_playoff_pp"], wc["free_spot_pwin_pp"]) if drop is None else
+                          (wc["drop_threshold_playoff_pp"], wc["drop_threshold_pwin_pp"]))
+        rec = (dpo * p_claim * 100 >= bar_po or dpw * p_claim * 100 >= bar_pw)
         ws = waiver_status(snap, c, cfg)
         out.append(dict(add=c, drop=(None if use_ir else drop), ir_stash=(stash if use_ir else None),
                         dpwin=dpw, dplayoff=dpo, bid=bid, waivers=wait, recommend=rec, p_claim=p_claim,
                         claim_deadline=claim_deadline(ws) if wait else None,
                         clears=ws["clears"].strftime("%a") if ws.get("clears") else None,
                         until=ws["until"].strftime("%I:%M %p").lstrip("0") if ws.get("until") else None,
-                        add_mu=book.get(c).mu, drop_mu=book.get(drop).mu))
+                        add_mu=book.get(c).mu, drop_mu=(book.get(drop).mu if drop else None)))
     for d in out:
         d["budget_left"] = budget - d["bid"]
         d["exp_dplayoff"] = d["dplayoff"] * d["p_claim"]
         d["exp_dpwin"] = d["dpwin"] * d["p_claim"]
+    if drop is None:
+        _price_free_spots(out, spots, wc, budget, weeks_left, lambda b: claim_probability(snap, cfg, b))
     # rank on what you can expect to get: a claim that may fail counts at p_claim
     out.sort(key=lambda d: -(d["exp_dplayoff"] + d["exp_dpwin"] / 10))
+
+    def run_roster(roster, avail):
+        inp = team_inputs(snap, rid, roster_override=roster, available_from=avail)
+        tw = solve_team(snap, rid, book, Draws(book, sims["n_week"], sims["seed"], live=getattr(snap, "live_points", None)),
+                        vs=opp_week.totals, inp=inp, passes=1)
+        po, _ = season.run(rosters={rid: roster}, week_totals={rid: tw.totals})
+        return p_win(tw.totals, opp_week.totals) - base_pw, po[rid] - base_po[rid]
+
+    def avail_from(pid):
+        ws_ = waiver_status(snap, pid, cfg)
+        return ws_["clears"].isoformat() if not ws_["instant"] and ws_.get("clears") else snap.now.date().isoformat()
+
+    if drop is None:
+        # the first pickup is priced alone; a second one only counts for what it adds on top of the first
+        picked, had = [], (0.0, 0.0)
+        for d in out:
+            if not d["recommend"]:
+                continue
+            if len(picked) >= min(spots, 2):
+                d["recommend"] = False
+                continue
+            if picked:
+                adds = [x["add"] for x in picked] + [d["add"]]
+                both = run_roster(list(r["players"]) + adds, {a: avail_from(a) for a in adds})
+                more = (both[0] - had[0], both[1] - had[1])
+                if more[1] * d["p_claim"] * 100 < wc["free_spot_playoff_pp"] and more[0] * d["p_claim"] * 100 < wc["free_spot_pwin_pp"]:
+                    d["recommend"] = False
+                    continue
+                d.update(dpwin=more[0], dplayoff=more[1], exp_dpwin=more[0] * d["p_claim"], exp_dplayoff=more[1] * d["p_claim"])
+                had = both
+            else:
+                had = (d["dpwin"], d["dplayoff"])
+            picked.append(d)
+        return out
     # Combo: best waiver claim (dropping the lowest-value player) + best instant add (dropping the 2nd-lowest).
     # If the claim fails you still have the instant add, so value = p*both + (1-p)*instant-only.
     claims = [d for d in out if d["waivers"] and not d.get("ir_stash")]
     instants = [d for d in out if not d["waivers"] and not d.get("ir_stash")]
-    rest = sorted((p for p in droppable if p != drop), key=lambda p: value_ros.get(p, 0.0))
+    rest = [p for p in drops if p != drop]
     if claims and instants and rest:
         cl, ins, drop2 = claims[0], instants[0], rest[0]
-
-        def run_roster(roster, avail):
-            inp = team_inputs(snap, rid, roster_override=roster, available_from=avail)
-            tw = solve_team(snap, rid, book, Draws(book, sims["n_week"], sims["seed"], live=getattr(snap, "live_points", None)),
-                            vs=opp_week.totals, inp=inp, passes=1)
-            po, _ = season.run(rosters={rid: roster}, week_totals={rid: tw.totals})
-            return p_win(tw.totals, opp_week.totals) - base_pw, po[rid] - base_po[rid]
         today_s = snap.now.date().isoformat()
         ws_c = waiver_status(snap, cl["add"], cfg)
         both = [p for p in r["players"] if p not in (drop, drop2)] + [cl["add"], ins["add"]]
@@ -185,12 +228,32 @@ def evaluate(snap, cfg, book, book_ros, me_week, opp_week, season, base_po, toda
         dpw_i, dpo_i = run_roster(only, {ins["add"]: today_s})
         pc = cl["p_claim"]
         out.append(dict(combo=True, add=f"{snap.pname(cl['add'])} (claim) + {snap.pname(ins['add'])} (now)",
-                        drop=snap.pname(drop), drop2=snap.pname(drop2), claim=snap.pname(cl["add"]), instant=snap.pname(ins["add"]), bid=cl["bid"], p_claim=pc, budget_left=budget - cl["bid"],
+                        drop=(snap.pname(drop) if drop else None), drop2=(snap.pname(drop2) if drop2 else None), claim=snap.pname(cl["add"]), instant=snap.pname(ins["add"]), bid=cl["bid"], p_claim=pc, budget_left=budget - cl["bid"],
                         dpwin=pc * dpw_b + (1 - pc) * dpw_i, dplayoff=pc * dpo_b + (1 - pc) * dpo_i,
                         exp_dpwin=pc * dpw_b + (1 - pc) * dpw_i, exp_dplayoff=pc * dpo_b + (1 - pc) * dpo_i,
                         instant_only=(dpw_i, dpo_i), both=(dpw_b, dpo_b), waivers=True, recommend=False,
                         claim_deadline=cl.get("claim_deadline"), add_mu=None, drop_mu=None))
     return out
+
+
+def _price_free_spots(out, spots, wc, budget, weeks_left, p_win_claim):
+    """Bids when there are empty spots. The alternative to a claim is not an empty spot but the free agent we could
+    add there right now for $0, so a claim is worth (and bids) only what it adds over that player."""
+    free = sorted((d["dplayoff"] for d in out if not d["waivers"]), reverse=True)
+    free_pw = sorted((d["dpwin"] for d in out if not d["waivers"]), reverse=True)
+    if len(free) < spots:
+        return
+    for d in out:
+        if not d["waivers"]:
+            continue
+        gain, gain_pw = d["dplayoff"] - max(0.0, free[spots - 1]), d["dpwin"] - max(0.0, free_pw[spots - 1])
+        raw = wc["faab_k"] * gain * 100 * budget / weeks_left
+        d["bid"] = int(max(wc["faab_min_bid"], min(raw, wc["faab_max_frac"] * budget)))
+        d["p_claim"] = p_win_claim(d["bid"])
+        d["budget_left"] = budget - d["bid"]
+        d["exp_dplayoff"], d["exp_dpwin"] = d["dplayoff"] * d["p_claim"], d["dpwin"] * d["p_claim"]
+        d["recommend"] = bool(gain * d["p_claim"] * 100 >= wc["free_spot_playoff_pp"]
+                              or gain_pw * d["p_claim"] * 100 >= wc["free_spot_pwin_pp"])
 
 
 def value_ros_of(book_ros, snap, pid):
