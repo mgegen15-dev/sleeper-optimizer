@@ -203,15 +203,15 @@ def test_parse_recorded_matchup_legs():
     resp = json.load(open("tests/fixtures/matchup_legs_week6.json", encoding="utf-8"))
     locks = parse_legs(resp)
     assert set(locks[10]) == {"1272", "1380", "1972", "2090", "2126"}       # 5 locked starters in week 6
-    assert locks[10]["1380"] == "1393301049854418944"                     # MIA @ PHI, 11/25
-    assert locks[10]["1380"] == locks[10]["2126"]                         # Giannis and Maxey locked to the same game
+    assert locks[10]["1380"] == "G004"                                   # the 11/25 game
+    assert locks[10]["1380"] == locks[10]["2126"]                         # two starters locked to the same game
     with pytest.raises(ValueError):
         parse_legs({"errors": [{"message": "unauthorized"}]})
 
 
 def test_api_locks_override_inference_and_reports():
     snap = make_snap()
-    snap.api_locks = {10: {"1380": "MIA1"}, 8: {}}                        # Giannis locked to 11/25 game, Jerome not
+    snap.api_locks = {10: {"1380": "MIA1"}, 8: {}}                        # one starter locked to the 11/25 game, the other not
     snap.reported_locks = {10: {"2090": dict(date="2026-11-25", score=50.0, source="email")}}
     from optimize.lock import infer_slots
     st = {s.pid: s for s in infer_slots(snap, 10, reported=snap.reported_locks[10])}
@@ -221,7 +221,7 @@ def test_api_locks_override_inference_and_reports():
 
 def test_api_absence_unlocks_inferred_lock():
     snap = make_snap()
-    # make Giannis look locked by inference: counting the 11/23 game although 11/25 is final
+    # make the starter look locked by inference: counting the 11/23 game although 11/25 is final
     snap.matchups[6][0]["starters_points"] = [45.0, 50.0]
     from optimize.lock import infer_slots
     assert infer_slots(snap, 10)[0].locked
