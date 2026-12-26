@@ -186,16 +186,18 @@ class SleeperClient:
                       and all(x == lineups[0] for x in lineups) and ours(data) == lineups[0])
         # per-slot credited score across this run's live copies: a value every copy agrees on is Sleeper's real number
         # even when the copies flap elsewhere (Dec 20: every copy credited a locked slot 0, two others flapped)
-        slot_vals = {}
+        # (every roster: the opponent's scores drive P(win) as much as ours; a player is on one roster only)
+        slot_vals, by_roster = {}, {}
         for v in live:
-            e = next((x for x in json.loads(v) if x.get("roster_id") == rid), None)
-            if not e:
-                continue
-            for i, (p, sp) in enumerate(zip(e.get("starters") or [], e.get("starters_points") or [])):
-                if p not in (None, "0", 0):
-                    slot_vals.setdefault(f"{i}:{p}", []).append(float(sp or 0))
+            for e in json.loads(v):
+                by_roster.setdefault(e.get("roster_id"), []).append([str(p) for p in e.get("starters") or []])
+                for i, (p, sp) in enumerate(zip(e.get("starters") or [], e.get("starters_points") or [])):
+                    if p not in (None, "0", 0):
+                        slot_vals.setdefault(f"{i}:{p}", []).append(float(sp or 0))
+        agreed = {r: ls[0] for r, ls in by_roster.items() if len(ls) == len(live) and all(x == ls[0] for x in ls)}
         self.__dict__.setdefault("matchup_meta", {})[int(week)] = dict(live=len(live), how=how, uncertain=uncertain,
-                                                                      observable=observable, slot_values=slot_vals)
+                                                                      observable=observable, slot_values=slot_vals,
+                                                                      agreed_starters=agreed)
 
     def transactions(self, lid, week):
         return self.get(f"{APP}/league/{lid}/transactions/{week}", f"transactions_week_{week}.json")

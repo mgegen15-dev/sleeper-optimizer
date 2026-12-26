@@ -313,7 +313,7 @@ def analyse(snap, cfg, mode, timings, state=None):
         if w.get("fa_better") and not w["pull_better"]:
             b = w["best_fa"]
             ctx.setdefault("move_cards", []).append(dict(
-                text=f"Pull {row['name']} now: pick up {b['name']} (instant until his {b['tip']} tip) for {b['drop']} and start him",
+                text=f"Pull {row['name']} now: pick up {b['name']} (instant until his {b['tip']} tip){for_drop(b['drop'])} and start him",
                 dpwin=-b["keep_minus"], also_text=row["why_not_pull"],
                 kind="pull_fa", out=row["name"], **{"in": b["name"]}, drop=b["drop"], tip=b["tip"], game=""))
         if w["pull_better"] and w["replacement"]:
@@ -373,7 +373,7 @@ def analyse(snap, cfg, mode, timings, state=None):
             card["proof"] = (f"pick {hit['pick_pwin'] * 100:.1f}% vs {hit['best']} {hit['best_pwin'] * 100:.1f}% "
                              f"({hit['diff'] * 100:+.1f} ± {hit['se'] * 100:.1f}{', tie' if hit['tie'] else ''})"
                              + (f" · self-check: {hit['best']} is better beyond noise, start him instead" if hit["overturned"] else "")
-                             + (f" · {hit['best']} scores higher but is a free-agent pickup (drop {hit.get('best_drop') or 'someone'}); "
+                             + (f" · {hit['best']} scores higher but is a free-agent pickup ({'drop ' + hit['best_drop'] if hit.get('best_drop') else 'no drop needed'}); "
                                 f"roster moves are judged in WAIVERS, so {hit['pick']} is tonight's start" if hit.get("fa_better") else ""))
     from optimize import consistency as cons   # one email, one plan: reconcile to tonight's lineup, then check
     try:
@@ -400,8 +400,13 @@ def analyse(snap, cfg, mode, timings, state=None):
     return ctx, me
 
 
+def for_drop(name):
+    return f" for {name}" if name else " (no drop needed, you have an open roster spot)"
+
+
 def attach_alternatives(ctx, considered, snap):
     """Structured 'also considered' data for the renderer: runner-ups per move card, or the best rejected option."""
+    from optimize import alternatives as alt
     from optimize.alternatives import describe
     ctx["considered"] = considered
     for card in ctx.get("move_cards") or []:
@@ -413,7 +418,7 @@ def attach_alternatives(ctx, considered, snap):
             def one(r):
                 if r.get("pwin") is None:
                     return f"{r['name']}: {r['reason']}"
-                src = {"bench": "bench", "keep": "keep in slot"}.get(r["source"], f"FA, drop {r['drop']}")
+                src = {"bench": "bench", "keep": "keep in slot"}.get(r["source"], alt.fa_label(r["drop"]))
                 return (f"{r['name']} ({src}) {r['pwin'] * 100:.1f}% ({r['delta'] * 100:+.1f} ± {(r.get('se') or 0) * 100:.1f}"
                         f"{', tie' if r.get('tie') else ''}): {r.get('reason', '')}")
             card["also_options"] = opts
@@ -433,7 +438,7 @@ def attach_alternatives(ctx, considered, snap):
         if fa_best:
             c, r = fa_best
             dl = f", instant add until his {r['until']} tip" if r.get("until") else ", instant add"
-            ctx["move_cards"] = [dict(text=f"Pick up {r['name']} (free agent{dl}) for {r['drop']} and start him in {c['slot']} tonight",
+            ctx["move_cards"] = [dict(text=f"Pick up {r['name']} (free agent{dl}){for_drop(r['drop'])} and start him in {c['slot']} tonight",
                                       dpwin=r["delta"], pickup=True,
                                       also_text=f"{r['pwin'] * 100:.1f}% vs {c['pick']['pwin'] * 100:.1f}% keeping the lineup "
                                                 f"({r['delta'] * 100:+.1f} ± {(r.get('se') or 0) * 100:.1f}pp; pickup bar +{bar:.1f}pp)")]
@@ -445,11 +450,11 @@ def attach_alternatives(ctx, considered, snap):
                 best = (c, b)
         if best:
             c, b = best
-            src = "bench" if b["source"] == "bench" else f"FA, drop {b['drop']}"
+            src = "bench" if b["source"] == "bench" else alt.fa_label(b["drop"])
             dpp = b["delta"] * 100
             bar = ((getattr(snap, "_cfg", None) or {}).get("waivers") or {}).get("drop_threshold_pwin_pp", 3.0)
             if b["source"] == "FA":
-                why = [f"it's a pickup and {dpp:+.1f}pp this week doesn't clear the +{bar:.1f}pp bar (beyond noise) for a roster move; it costs {b['drop']}"]
+                why = [f"it's a pickup and {dpp:+.1f}pp this week doesn't clear the +{bar:.1f}pp bar (beyond noise) for a roster move; " + (f"it costs {b['drop']}" if b["drop"] else "no drop needed")]
             elif b.get("tie") or dpp <= 0:
                 why = [f"{dpp:+.1f}pp vs keeping the lineup" + (" (within noise)" if b.get("tie") else "")]
             else:
@@ -470,7 +475,7 @@ def why_not_pull_text(name, w, fa=None):
     if rep:   # roster replacement: the pull scenario re-plans with him in the slot
         options.append((w["keep_minus_pull"], w["se"], f"{rep['name']} from your bench ({rep['tip']}, ~{rep['e']:.0f})"))
     if fa:
-        options.append((fa["keep_minus"], fa["se"], f"picking up {fa['name']} ({fa['tip']}) for {fa.get('drop', 'your last bench player')}"))
+        options.append((fa["keep_minus"], fa["se"], f"picking up {fa['name']} ({fa['tip']}){for_drop(fa.get('drop', 'your last bench player'))}"))
     if options:
         d, se, who = min(options, key=lambda o: o[0])          # the alternative that comes closest to (or beats) keeping
         verdict = (f"keeping him beats it by {d * 100:+.1f} ± {se * 100:.1f}pp" if d >= 0

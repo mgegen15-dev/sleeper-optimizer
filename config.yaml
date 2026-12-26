@@ -80,6 +80,8 @@ waivers:
   min_gp: 3
   drop_threshold_playoff_pp: 1.0   # recommend add/drop only if playoff odds rise >= 1pp ...
   drop_threshold_pwin_pp: 3.0      # ... or this week's P(win) rises >= 3pp
+  free_spot_playoff_pp: 0.3        # with an EMPTY roster spot nobody is dropped, so the bar is only "beyond noise"
+  free_spot_pwin_pp: 1.0
   # FAAB bid = clamp(k * dPlayoff_pp * remaining_budget / weeks_left, min_bid, max_frac * remaining)
   faab_k: 1.0
   faab_min_bid: 1

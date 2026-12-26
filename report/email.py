@@ -48,7 +48,7 @@ def combos(ws, recommended):
 
 
 def watch_line(w):
-    return f"{w['add']} ({w['dpwin'] * 100:+.1f}pp win, {w['dplayoff'] * 100:+.1f}pp playoffs; not worth a roster spot yet)"
+    return f"{w['add']} ({w['dpwin'] * 100:+.1f}pp win, {w['dplayoff'] * 100:+.1f}pp playoffs; not worth {'a roster spot' if w.get('drop') or w.get('ir_stash_name') else 'it'} yet)"
 
 
 def waiver_avail(w):
@@ -65,8 +65,12 @@ def waiver_risk(w):
             if w.get("waivers") and "exp_dplayoff" in w else "")
 
 
+def _drop(name):
+    return f"drop {name}" if name else "no drop, open roster spot"
+
+
 def combo_line(w):
-    return (f"Combo: claim {w['claim']} (drop {w['drop']}, bid ${w['bid']}, ~{w['p_claim'] * 100:.0f}% to win it) + add {w['instant']} now (drop {w['drop2']}): "
+    return (f"Combo: claim {w['claim']} ({_drop(w['drop'])}, bid ${w['bid']}, ~{w['p_claim'] * 100:.0f}% to win it) + add {w['instant']} now ({_drop(w['drop2'])}): "
             f"expected P(win) {_pp(w['exp_dpwin'])}, playoffs {_pp(w['exp_dplayoff'])}")
 
 
@@ -197,7 +201,7 @@ def text(ctx) -> str:
             if w.get("combo"):
                 continue
             avail = waiver_avail(w)
-            who = f"move {w['ir_stash_name']} to IR" if w.get("ir_stash_name") else f"-{w['drop']}"
+            who = f"move {w['ir_stash_name']} to IR" if w.get("ir_stash_name") else (f"-{w['drop']}" if w["drop"] else "no drop (open roster spot)")
             L.append(f"  +{w['add']} / {who}  bid ${w['bid']}{avail}  "
                      f"P(win) {_pp(w['dpwin'])}  playoffs {_pp(w['dplayoff'])}"
                      + waiver_risk(w))
@@ -347,7 +351,7 @@ def html(ctx) -> str:
         card("News that moved the odds", "".join(f'<div class="t" style="font-size:13px;color:#374151;margin:0 0 6px">{escape(n)}</div>' for n in ctx["news"]))
     if ctx.get("waivers") is not None or ctx.get("trades") is not None or ctx.get("playoff") is not None:
         rec, watch = split_waivers(ctx.get("waivers"))
-        inner = "".join(_action_card("MOVE", f"Add {w['add']}, " + (f"move {w['ir_stash_name']} to IR" if w.get("ir_stash_name") else f"drop {w['drop']}"),
+        inner = "".join(_action_card("MOVE", f"Add {w['add']}, " + (f"move {w['ir_stash_name']} to IR" if w.get("ir_stash_name") else _drop(w["drop"])),
                                      f"Bid ${w['bid']}{waiver_avail(w)} · playoffs {_pp(w['dplayoff'])}{waiver_risk(w)}", w["dpwin"])
                         for w in rec if not w.get("combo"))
         inner = "".join(f'<div class="t" style="font-size:13px;color:#374151;margin:0 0 6px">{escape(combo_line(w))}</div>'
