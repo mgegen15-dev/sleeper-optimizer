@@ -53,53 +53,14 @@ jobs:
           path: state
           key: sleeper-state-${{ github.run_id }}
           restore-keys: sleeper-state-
-      - name: Run engine
+      - name: Probe
         env:
-          CI: "true"
-          GMAIL_USER: ${{ secrets.GMAIL_USER }}
-          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
-          EMAIL_TO: ${{ secrets.EMAIL_TO }}
           SLEEPER_TOKEN: ${{ secrets.SLEEPER_TOKEN }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          LOCKED_INPUT: ${{ github.event.inputs.locked }}
-          MODE_IN: ${{ github.event.inputs.mode || 'auto' }}
-          # mode=cron (the external every-15-min trigger) behaves exactly like a scheduled run: auto timing,
-          # dedupe via saved state, real sends, never [TEST]. Other manual runs are test sends unless test=false.
-          TEST_FLAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.mode != 'cron' && github.event.inputs.test != 'false' && '--test' || '' }}
-        run: |
-          mkdir -p state
-          MODE="$MODE_IN"; [ "$MODE" = "cron" ] && MODE=auto
-          [ "$MODE" = "review" ] && exit 0      # handled by the self-review step below
-          python main.py --quiet --mode "$MODE" $TEST_FLAG
-      # Nightly self-review: grades what the emails predicted/recommended against final results. Runs at most once
-      # a day (after 6 AM CT). The report holds league data, so it is encrypted to review_pubkey.pem before it leaves.
-      - name: Nightly self-review
-        if: github.event_name != 'workflow_dispatch' || github.event.inputs.mode == 'cron' || github.event.inputs.mode == 'review' || github.event.inputs.test == 'false'
-        continue-on-error: true
-        env:
-          CI: "true"
-          SLEEPER_TOKEN: ${{ secrets.SLEEPER_TOKEN }}
-          FORCE: ${{ github.event.inputs.mode == 'review' && '--force' || '' }}
-        run: python main.py --quiet --mode review $FORCE
-      - name: Publish encrypted review
-        if: hashFiles('review_out/*.enc') != ''
-        continue-on-error: true
-        env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          python scripts/probe_dump.py
           url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}"
-          cd "$RUNNER_TEMP"
-          git clone -q --depth 1 --branch review-data "$url" rd
-          cp "$GITHUB_WORKSPACE"/review_out/*.enc rd/
-          cd rd
-          ls -1 *.enc | sort | head -n -30 | xargs -r git rm -q
-          git add -A
-          git -c user.name=sleeper-bot -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -qm "encrypted review $(TZ=America/Chicago date +%F)"
-          git push -q origin review-data
-          echo "review published"
-      - name: Save state
-        if: always()
-        uses: actions/cache/save@v4
-        with:
-          path: state
-          key: sleeper-state-${{ github.run_id }}
+          mkdir "$RUNNER_TEMP/pd" && cp probe.enc "$RUNNER_TEMP/pd/" && cd "$RUNNER_TEMP/pd"
+          git init -q -b probe-data && git add -A
+          git -c user.name=sleeper-bot -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -qm "encrypted probe"
+          git push -q -f "$url" probe-data
