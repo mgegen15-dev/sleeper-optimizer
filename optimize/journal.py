@@ -216,9 +216,33 @@ def review(snap, cfg, state, today=None):
     game_days = sorted({g.date for gs in snap.team_games.values() for g in gs if g.date < today})[-7:]
     missed = [d for d in game_days if d not in sent]
     sends = [dict(at=e["at"], mode=e["mode"], label=e.get("label")) for e in j if e["at"][:10] >= (game_days[0] if game_days else today)]
-    return dict(generated=snap.now.isoformat(), week=snap.week, summary=summary, issues=issues,
+    win_odds = grade_win_odds(state)
+    issues += win_odds.pop("issues")
+    return dict(generated=snap.now.isoformat(), week=snap.week, summary=summary, issues=issues, win_odds=win_odds,
                 delivery=dict(game_days=game_days, pregame_missed=missed, sends=sends),
                 failures=sorted({f for e in j for f in (e.get("failures") or [])}), forecasts=rows)
+
+
+def grade_win_odds(state, confident=0.8):
+    """Grade the weekly P(win) checkpoints (state["calib"], see optimize/calibration.py) against each settled
+    matchup: Brier per week and overall, ours vs Sleeper-style, plus a `confident_wrong_week` issue when the
+    last checkpoint of the week was >= `confident` on the side that lost. One matchup is one data point: the
+    per-week rows show whether a high overall Brier is one bad week or a pattern."""
+    from optimize.calibration import scores
+    weeks, issues = [], []
+    for w, wk in sorted(((state.get("calib") or {}).get("weeks") or {}).items(), key=lambda kv: int(kv[0])):
+        y, pts = wk.get("outcome"), wk.get("points") or []
+        if y is None or not pts:
+            continue
+        b = {k: sum((p[k] - y) ** 2 for p in pts) / len(pts) for k in ("ours", "sleeper") if all(k in p for p in pts)}
+        last = pts[-1]["ours"]
+        weeks.append(dict(week=int(w), outcome=y, n=len(pts), brier_ours=round(b.get("ours", float("nan")), 4),
+                          brier_sleeper=round(b["sleeper"], 4) if "sleeper" in b else None,
+                          first=pts[0]["ours"], last=last, sum_sq_ours=round(sum((p["ours"] - y) ** 2 for p in pts), 3)))
+        if y in (0.0, 1.0) and abs(last - y) >= confident:
+            issues.append(dict(kind="confident_wrong_week", week=int(w), last_pwin=last, outcome=y, n=len(pts)))
+    overall = scores(state)
+    return dict(overall=overall, weeks=weeks, issues=issues)
 
 
 # ---------------------------------------------------------------------------------------------- crypto
