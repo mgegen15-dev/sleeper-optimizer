@@ -28,9 +28,9 @@ model:
   # P(play) for THIS WEEK's games by Sleeper injury_status (missing status -> healthy)
   injury_play_prob:
     healthy: 0.97
-    Questionable: 0.6
-    GTD: 0.6
-    DTD: 0.6
+    Questionable: 0.7
+    GTD: 0.7
+    DTD: 0.7
     Doubtful: 0.2
     Out: 0.0
     Sus: 0.0
