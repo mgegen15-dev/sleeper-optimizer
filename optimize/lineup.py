@@ -61,6 +61,7 @@ class Swap:
     bar: float
     gain: float                       # week points over the slot without the extra game
     applied: bool = False
+    spill: object = None            # if the early player is locked, the late one moves here instead (see _spill)
     steps: list = field(default_factory=list)       # the slot's steps with the stream
     old_steps: list = field(default_factory=list)   # ... and without it
 
@@ -290,9 +291,19 @@ def _same_night_streams(plan, book, slot_names, pool, games_by_pid, positions, p
                     continue
                 new = sp.seq[:pos] + [Step(u, gu, None)] + sp.seq[pos:]
                 v_new, steps = _restop(book, s, new, slots)
+                k_e = next(k for k, x in enumerate(steps) if x.pid == early and x.game.date == d)
+                sp_ = None
+                if k_e == 0 and steps[k_e].threshold is not None:
+                    sp_ = _spill(book, slots, slot_names, positions, pinned_pd, blocked, s, late, lg, steps)
+                    if sp_ is not None:   # a lock costs the late player only what he can't earn in another slot
+                        m_e, f_e = game_model(book, early, eg)
+                        dl_e = steps[0].threshold - (v_after := _restop(book, s, steps[1:], slots)[0] or 0.0)
+                        nb = steps[0].threshold - sp_["G"]
+                        steps[0] = Step(early, eg, float(nb))
+                        v_new = float(expected_max(m_e, nb, f_e)[0]) - dl_e + sp_["G"]
                 gain = max(base, v_new or 0.0) - max(base, v_old or 0.0)
-                bar = next(x.threshold for x in steps if x.pid == early and x.game.date == d)
-                cands.append(Swap(s, d, early, eg, late, lg, float(bar or 0.0), float(gain),
+                bar = steps[k_e].threshold
+                cands.append(Swap(s, d, early, eg, late, lg, float(bar or 0.0), float(gain), spill=sp_,
                                   steps=steps, old_steps=list(sp.seq)))
     cands.sort(key=lambda w: -w.gain)
     taken_sd, taken_u, keep = set(), set(), []
@@ -309,9 +320,10 @@ def _same_night_streams(plan, book, slot_names, pool, games_by_pid, positions, p
         keep.append(w)
     applied = [w for w in keep if w.applied]
     if applied:
-        before = Plan(list(slots), plan.ev, {d: dict(a) for d, a in plan.day_assign.items()})
+        before = Plan(list(slots), plan.ev, {d: dict(a) for d, a in plan.day_assign.items()}, list(plan.swaps))
         for w in applied:
             _apply(plan, w)
+        plan.swaps = list(applied)
         from optimize.montecarlo import Draws, simulate_plan
         dr = Draws(book, 4000, 12345)
         if simulate_plan(plan, dr).mean() < simulate_plan(before, dr).mean():
@@ -319,6 +331,39 @@ def _same_night_streams(plan, book, slot_names, pool, games_by_pid, positions, p
             for w in applied:
                 w.applied = False
     plan.swaps = [w for w in keep if w.applied or w.gain > -1e-9][:12]
+
+
+def _spill(book, slots, slot_names, positions, pinned_pd, blocked, s, late, lg, steps_s):
+    """If the early player in slot s is locked tonight, the late player can still play: in another slot t whose
+    tonight player is first in t and is final before the late tip. At that point t's player T has scored x_T; the
+    late player goes in (T's score is dropped) when x_T < W, the value of t with the late player tonight, else T is
+    locked. Gain over not having that choice: G = E[max(X_T, W)] - E[max(X_T, C_t)] (C_t = t's value after T).
+    The late player must have no games in slots other than s (so his later games are not double counted).
+    Returns the best t as dict(t, T, T_game, W, G, thr_L, later) or None (Dec 29 2026 recheck: Allen's bar fell
+    from ~52 to ~37 once Maxey could take Claxton's slot)."""
+    if any(st.pid == late for k, sp in enumerate(slots) if k != s for st in sp.seq):
+        return None
+    m_l, f_l = game_model(book, late, lg)
+    best = None
+    for t, sp in enumerate(slots):
+        if t == s or sp.frozen is not None or sp.keep or sp.hold is not None or not sp.seq:
+            continue
+        if not eligible(slot_names[t], positions.get(late)) or (t in blocked and lg.date <= blocked[t]):
+            continue
+        T = sp.seq[0]
+        if T.game.date != lg.date or not _ends_before(T.game, lg) or sum(1 for x in sp.seq if x.game.date == lg.date) > 1:
+            continue
+        later = [Step(x.pid, x.game, x.threshold) for x in sp.seq[1:]]
+        C = chain_value(book, later)
+        base_t = sp.option or 0.0
+        W = float(expected_max(m_l, C, f_l)[0]) if C is not None else m_l.expected(f_l)
+        W = max(W, base_t)
+        m_t, f_t = game_model(book, T.pid, T.game)
+        keep_t = float(expected_max(m_t, C, f_t)[0]) if C is not None else m_t.expected(f_t)
+        G = float(expected_max(m_t, W, f_t)[0]) - max(keep_t, base_t)
+        if G > 1e-9 and (best is None or G > best["G"]):
+            best = dict(t=t, T=T.pid, T_game=T.game, W=W, G=G, thr_L=C, later=later)
+    return best
 
 
 def _apply(plan, w):
@@ -335,8 +380,10 @@ def _apply(plan, w):
 def with_swap(plan, w):
     """A copy of the plan with swap w applied (to price a swap the plan didn't take)."""
     import copy
-    p = Plan(list(plan.slots), plan.ev, {d: dict(a) for d, a in plan.day_assign.items()}, list(plan.swaps))
     w2 = copy.copy(w)
+    w2.applied = True
+    p = Plan(list(plan.slots), plan.ev, {d: dict(a) for d, a in plan.day_assign.items()},
+             [x for x in plan.swaps if x is not w] + [w2])
     _apply(p, w2)
     return p
 
@@ -344,7 +391,8 @@ def with_swap(plan, w):
 def without_swap(plan, w):
     """A copy of the plan with applied swap w taken out (to price what it adds)."""
     import copy
-    p = Plan(list(plan.slots), plan.ev, {d: dict(a) for d, a in plan.day_assign.items()}, list(plan.swaps))
+    p = Plan(list(plan.slots), plan.ev, {d: dict(a) for d, a in plan.day_assign.items()},
+             [x for x in plan.swaps if x is not w])
     sp = copy.copy(p.slots[w.slot_index])
     sp.seq = list(w.old_steps)
     sp.value -= w.gain

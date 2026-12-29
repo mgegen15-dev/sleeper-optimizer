@@ -99,3 +99,26 @@ def test_stream_that_can_never_pay_is_still_listed():
     plan = plan_week(book, ["SG"], ["L", "E"], games, pos)
     w = next(w for w in plan.swaps if w.date == TUE)
     assert not w.applied and abs(w.gain) < 1e-9, "priced and shown (never overlooked), not applied"
+
+
+def test_late_player_can_move_to_another_slot_when_the_early_one_is_locked():
+    """Dec 29 2026 recheck: with the early player locked, the late player can still take another slot whose early
+    player is done (his score dropped). That lowers the early player's lock bar and adds value."""
+    book = Book({"L": M("L", 40), "E": M("E", 30), "T": M("T", 22), "U": M("U", 25)})
+    games = {"L": [G(TUE, 21), G(THU, 19)], "E": [G(TUE, 18)], "T": [G(TUE, 18)], "U": [G(THU, 19)]}
+    pos = {"L": ["SG"], "E": ["SG"], "T": ["SG"], "U": ["SG"]}
+    plan = plan_week(book, ["SG", "UTIL"], ["L", "E", "T", "U"], games, pos)
+    w = next(w for w in plan.swaps if w.date == TUE and w.late == "L")
+    assert w.spill is not None and plan.slots[w.spill["t"]].seq[0].pid in ("T", "E")
+    one_slot = _restop_bar(book, plan, w)
+    assert w.bar < one_slot - 1.0, "the lock bar drops by what the late player can still earn elsewhere"
+    dr = Draws(book, 60000, 11)
+    on = with_swap(plan, w) if not w.applied else plan
+    off = without_swap(on, next(x for x in on.swaps if x.applied and x.late == "L"))
+    gain_sim = simulate_plan(on, dr).mean() - simulate_plan(off, dr).mean()
+    assert abs(gain_sim - w.gain) < 0.4 and gain_sim > 0
+
+
+def _restop_bar(book, plan, w):
+    from optimize.lineup import _restop
+    return _restop(book, w.slot_index, w.steps[1:], plan.slots)[0]
