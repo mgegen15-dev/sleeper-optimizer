@@ -48,6 +48,10 @@ def combos(ws, recommended):
 
 
 def watch_line(w):
+    if w.get("spots_full"):
+        n = w["spots_full"]
+        return (f"{w['add']} ({w['dpwin'] * 100:+.1f}pp win, {w['dplayoff'] * 100:+.1f}pp playoffs on his own; your "
+                f"{'only open spot goes' if n == 1 else f'{n} open spots go'} to the pick above, so he'd need a drop)")
     top = (" on top of " + " + ".join(w["on_top_of"])) if w.get("on_top_of") else ""
     return (f"{w['add']} ({w['dpwin'] * 100:+.1f}pp win, {w['dplayoff'] * 100:+.1f}pp playoffs{top}; "
             f"not worth {'a roster spot' if w.get('drop') or w.get('ir_stash_name') else 'it'} yet)")

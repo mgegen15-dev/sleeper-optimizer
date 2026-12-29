@@ -318,7 +318,7 @@ def _same_night_streams(plan, book, slot_names, pool, games_by_pid, positions, p
             plan.slots, plan.day_assign, plan.ev = before.slots, before.day_assign, before.ev   # joint sim says no
             for w in applied:
                 w.applied = False
-    plan.swaps = [w for w in keep if w.applied or w.gain > 1e-3][:8]
+    plan.swaps = [w for w in keep if w.applied or w.gain > -1e-9][:12]
 
 
 def _apply(plan, w):

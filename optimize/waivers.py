@@ -210,7 +210,7 @@ def evaluate(snap, cfg, book, book_ros, me_week, opp_week, season, base_po, toda
             if not d["recommend"]:
                 continue
             if len(picked) >= min(spots, 2):
-                d["recommend"] = False
+                d.update(recommend=False, spots_full=spots)   # no empty spot left for him
                 continue
             if picked:
                 adds = [x["add"] for x in picked] + [d["add"]]
