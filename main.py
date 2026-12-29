@@ -169,7 +169,7 @@ def analyse(snap, cfg, mode, timings, state=None):
     today, lineup_date, plays_on = tl["today"], tl["lineup_date"], tl["plays_on"]
     lineup, moves, tonight, used = tl["lineup"], tl["moves"], tl["tonight"], tl["used"]
     try:
-        streams = same_night_streams(snap, me, draws, opp.totals, lineup_date)
+        streams = same_night_streams(snap, me, draws, opp.totals, lineup_date, book)
     except Exception as e:
         streams = []
         snap.failures.append(f"Same-night stream pricing failed ({type(e).__name__})")
@@ -778,7 +778,7 @@ def pickup_cards(snap, waivers, tonight_pids, lineup_date, today):
     return cards
 
 
-def same_night_streams(snap, me, draws, opp_totals, lineup_date):
+def same_night_streams(snap, me, draws, opp_totals, lineup_date, book=None):
     """Tonight's same-night streams (two players, one slot): the ones the plan uses, as an instruction, and the
     best ones it priced but skipped, so the option is always on the page. P(win) on the same paths."""
     from optimize.lineup import with_swap, without_swap
@@ -803,8 +803,15 @@ def same_night_streams(snap, me, draws, opp_totals, lineup_date):
                    f"{w.bar:.1f}+, otherwise bench him and start {l_} before his {tip_str(w.late_game)} tip "
                    f"({dp * 100:+.1f}pp vs {l_} alone)")
         else:
-            txt = (f"Also priced: {e} ({tip_str(w.early_game)}) in {slot} before {l_} ({tip_str(w.late_game)}), "
-                   f"swap if under {w.bar:.1f}: {dp * 100:+.1f}pp, {w.gain:.1f} pts. Too small for a mid-night swap")
+            p_lock = None
+            if book is not None:
+                from data.news import game_model as _gm
+                m_, f_ = _gm(book, w.early, w.early_game)
+                p_lock = float(m_.p_play * np.mean(m_.mu * f_ * m_.R >= w.bar))
+            chance = (f" ({e.split()[-1]} clears {w.bar:.1f} {p_lock:.0%} of the time)" if p_lock is not None else "")
+            txt = (f"Also priced: {e} ({tip_str(w.early_game)}) in {slot} before {l_} ({tip_str(w.late_game)}): it only "
+                   f"pays if {e.split()[-1]} scores {w.bar:.1f}+ so you lock him{chance}; {dp * 100:+.1f}pp. "
+                   f"Not worth a mid-night swap")
         out.append(dict(slot=slot, early=e, late=l_, bar=w.bar, applied=w.applied, dpwin=dp, gain=w.gain, text=txt,
                         late_tip=tip_str(w.late_game), early_tip=tip_str(w.early_game)))
     return out

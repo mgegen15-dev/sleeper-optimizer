@@ -90,3 +90,12 @@ def test_email_shows_tonights_stream(monkeypatch, tmp_path):
     if c["applied"]:
         row = next(r for r in ctx["players"] if r["name"] == "Cal Comer")
         assert "after Dov Depth's game" in row["reason"]
+
+
+def test_stream_that_can_never_pay_is_still_listed():
+    from tests.test_planner_audit import M as Mk
+    book, games, pos = _setup()
+    book.m["E"] = Mk("E", 10, r=[0.5, 1.0, 1.5])         # tops out at 15, far under the late player's bar
+    plan = plan_week(book, ["SG"], ["L", "E"], games, pos)
+    w = next(w for w in plan.swaps if w.date == TUE)
+    assert not w.applied and abs(w.gain) < 1e-9, "priced and shown (never overlooked), not applied"

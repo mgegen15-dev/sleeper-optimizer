@@ -53,3 +53,9 @@ def test_second_pickup_shows_its_gain_on_top_of_the_first():
     from report import email as em
     w = dict(add="Two", dpwin=0.002, dplayoff=0.0005, drop=None, on_top_of=["One"])
     assert "on top of One" in em.watch_line(w)
+
+
+def test_watch_line_says_when_the_open_spots_are_taken():
+    from report import email as em
+    w = dict(add="Two", dpwin=0.02, dplayoff=0.01, drop=None, spots_full=1)
+    assert "only open spot goes to the pick above" in em.watch_line(w)
