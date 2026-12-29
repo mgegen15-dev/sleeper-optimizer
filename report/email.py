@@ -48,7 +48,9 @@ def combos(ws, recommended):
 
 
 def watch_line(w):
-    return f"{w['add']} ({w['dpwin'] * 100:+.1f}pp win, {w['dplayoff'] * 100:+.1f}pp playoffs; not worth {'a roster spot' if w.get('drop') or w.get('ir_stash_name') else 'it'} yet)"
+    top = (" on top of " + " + ".join(w["on_top_of"])) if w.get("on_top_of") else ""
+    return (f"{w['add']} ({w['dpwin'] * 100:+.1f}pp win, {w['dplayoff'] * 100:+.1f}pp playoffs{top}; "
+            f"not worth {'a roster spot' if w.get('drop') or w.get('ir_stash_name') else 'it'} yet)")
 
 
 def waiver_avail(w):

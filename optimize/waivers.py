@@ -180,7 +180,9 @@ def evaluate(snap, cfg, book, book_ros, me_week, opp_week, season, base_po, toda
                         clears=ws["clears"].strftime("%a") if ws.get("clears") else None,
                         until=ws["until"].strftime("%I:%M %p").lstrip("0") if ws.get("until") else None,
                         add_mu=book.get(c).mu, drop_mu=(book.get(drop).mu if drop else None),
-                        plan=plan_text(tw.plan, c, snap.now.date().isoformat())))
+                        plan=plan_text(tw.plan, c, snap.now.date().isoformat()),
+                        tonight={tw.plan.slots[k].slot + f"#{k}": p for k, p in
+                                 tw.plan.day_assign.get(snap.now.date().isoformat(), {}).items()}))
     for d in out:
         d["budget_left"] = budget - d["bid"]
         d["exp_dplayoff"] = d["dplayoff"] * d["p_claim"]
@@ -215,7 +217,9 @@ def evaluate(snap, cfg, book, book_ros, me_week, opp_week, season, base_po, toda
                 both = run_roster(list(r["players"]) + adds, {a: avail_from(a) for a in adds})
                 more = (both[0] - had[0], both[1] - had[1])
                 if more[1] * d["p_claim"] * 100 < wc["free_spot_playoff_pp"] and more[0] * d["p_claim"] * 100 < wc["free_spot_pwin_pp"]:
-                    d["recommend"] = False
+                    # show what he adds on top of the pickups already recommended, not his stand-alone gain
+                    d.update(recommend=False, dpwin=more[0], dplayoff=more[1], exp_dpwin=more[0] * d["p_claim"],
+                             exp_dplayoff=more[1] * d["p_claim"], on_top_of=[x["add"] for x in picked])
                     continue
                 d.update(dpwin=more[0], dplayoff=more[1], exp_dpwin=more[0] * d["p_claim"], exp_dplayoff=more[1] * d["p_claim"])
                 had = both
