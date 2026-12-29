@@ -62,6 +62,7 @@ class Swap:
     gain: float                       # week points over the slot without the extra game
     applied: bool = False
     spill: object = None            # if the early player is locked, the late one moves here instead (see _spill)
+    freed: object = None            # dict(F, mods, date): if he is locked, freed games go to other slots (see freed)
     steps: list = field(default_factory=list)       # the slot's steps with the stream
     old_steps: list = field(default_factory=list)   # ... and without it
 
@@ -91,7 +92,7 @@ def chain_value(book, steps) -> float | None:
 def plan_week(book: ModelBook, slot_names: list, pool: list, games_by_pid: dict, positions: dict,
               frozen: dict | None = None, options: dict | None = None, pinned: dict | None = None,
               blocked: dict | None = None, holds: dict | None = None, current: dict | None = None,
-              _reseated: bool = False) -> Plan:
+              _reseated: bool = False, _streams: bool = True) -> Plan:
     """pool: pids available to start. games_by_pid: pid -> remaining Games (chronological).
     frozen: slot -> locked value. options: slot -> (pid, x). pinned: (pid, date) -> slot (game in progress, or
     a held player's next game). holds: slot -> (pid, x): a lockable counting score held through his next game;
@@ -204,7 +205,8 @@ def plan_week(book: ModelBook, slot_names: list, pool: list, games_by_pid: dict,
     if current and not _reseated and days:
         plan = _fewest_moves_tonight(plan, book, slot_names, pool, games_by_pid, positions, frozen, options, pinned,
                                      blocked, holds, current, days[-1])
-    _same_night_streams(plan, book, slot_names, pool, games_by_pid, positions, pinned, blocked)
+    if _streams:
+        _same_night_streams(plan, book, slot_names, pool, games_by_pid, positions, pinned, blocked)
     return plan
 
 
@@ -262,6 +264,60 @@ def _same_night_streams(plan, book, slot_names, pool, games_by_pid, positions, p
     used |= {(sp.fallback[0], sp.fallback[1].date) for sp in slots if sp.fallback}
     pinned_pd = set(pinned)
     cands = []
+    freed_cache = {}
+
+    def freed(s, d):
+        """Locking slot s tonight (date d) frees the games its later chain would have used (Dec 29 2026 trace: once
+        Allen locks SG, Maxey's Wed/Fri games can go to UTIL; ignoring that put the bar at 51.9 instead of ~47.5).
+        Each freed game goes, greedily, into the other slot where it adds most on that day (replacing that day's
+        player, everyone else stays put); a slot's later days only count when it is still open after tonight.
+        Returns (gain, {slot: new later steps})."""
+        if (s, d) in freed_cache:
+            return freed_cache[(s, d)]
+        free = [st for st in slots[s].seq if st.game.date > d]
+        open_p, later = {}, {}
+        for t, sp in enumerate(slots):
+            if t == s or sp.frozen is not None or sp.keep or sp.option is not None or sp.hold is not None:
+                continue
+            p_open = 1.0
+            for st in sp.seq:
+                if st.game.date > d:
+                    break
+                if st.threshold is None:
+                    p_open = 0.0
+                    break
+                m_t, f_t = game_model(book, st.pid, st.game)
+                p_open *= (1.0 - m_t.p_play) + m_t.p_play * float(np.mean(m_t.mu * f_t * m_t.R < st.threshold))
+            if p_open > 1e-9:
+                open_p[t] = p_open
+                later[t] = [Step(st.pid, st.game, None) for st in sp.seq if st.game.date > d]
+        val = {t: (_restop(book, t, later[t], slots)[0] or 0.0) for t in later}
+        total, mods = 0.0, {}
+        busy = {(st.pid, st.game.date) for t in later for st in later[t]}
+        for _ in range(len(free)):
+            best = None
+            for st in free:
+                if (st.pid, st.game.date) in busy:
+                    continue
+                for t in later:
+                    if not eligible(slot_names[t], positions.get(st.pid)):
+                        continue
+                    seq = sorted([x for x in later[t] if x.game.date != st.game.date] + [Step(st.pid, st.game, None)],
+                                 key=lambda x: _tipkey(x.game))
+                    v_t, steps_t = _restop(book, t, seq, slots)
+                    g = open_p[t] * ((v_t or 0.0) - val[t])
+                    if g > 1e-9 and (best is None or g > best[0]):
+                        best = (g, t, st, seq, v_t or 0.0, steps_t)
+            if best is None:
+                break
+            g, t, st, seq, v_t, steps_t = best
+            gone_ = [x for x in later[t] if x.game.date == st.game.date]
+            busy -= {(x.pid, x.game.date) for x in gone_}
+            busy.add((st.pid, st.game.date))
+            later[t], val[t], mods[t] = seq, v_t, steps_t
+            total += g
+        freed_cache[(s, d)] = (total, mods)
+        return freed_cache[(s, d)]
     for sp in slots:
         if sp.frozen is not None or sp.keep or sp.hold is not None or not sp.seq:
             continue
@@ -292,7 +348,7 @@ def _same_night_streams(plan, book, slot_names, pool, games_by_pid, positions, p
                 new = sp.seq[:pos] + [Step(u, gu, None)] + sp.seq[pos:]
                 v_new, steps = _restop(book, s, new, slots)
                 k_e = next(k for k, x in enumerate(steps) if x.pid == early and x.game.date == d)
-                sp_ = None
+                sp_, fr_ = None, None
                 if k_e == 0 and steps[k_e].threshold is not None:
                     # a lock costs the late player only what he can't earn in another slot. Each option's G is what
                     # he adds there IF the early player locks; a seat swap's cost is paid either way.
@@ -300,17 +356,26 @@ def _same_night_streams(plan, book, slot_names, pool, games_by_pid, positions, p
                     bar0 = steps[0].threshold
                     dl_e = bar0 - (_restop(book, s, steps[1:], slots)[0] or 0.0)
                     best_v = v_new
-                    for o in _spill(book, slots, slot_names, positions, pinned_pd, blocked, s, late, lg, steps):
+                    # either the late player takes another slot tonight (spill), or the days after tonight are
+                    # re-planned with his (and the rest of this slot's) later games freed. Kept exclusive so the
+                    # simulation follows exactly the priced policy.
+                    F, alt = freed(s, d)
+                    opts = [dict(G=F, none=True)] if F > 1e-9 else []     # freed games: the real consequence of a lock
+                    opts += _spill(book, slots, slot_names, positions, pinned_pd, blocked, s, late, lg, steps)
+                    for o in opts:
                         nb = bar0 - o["G"]
                         v_o = float(expected_max(m_e, nb, f_e)[0]) - dl_e + o["G"] - o.get("cost", 0.0)
-                        if v_o > (best_v or 0.0) + 1e-9:
+                        if v_o > (best_v or 0.0) + 1e-9 or (o.get("none") and v_o >= (best_v or 0.0) - 1e-9):
                             best_v, sp_ = v_o, dict(o, bar=float(nb))
+                    fr_ = None
                     if sp_ is not None:
                         steps[0] = Step(early, eg, sp_["bar"])
                         v_new = best_v
+                        if sp_.get("none"):
+                            fr_, sp_ = dict(F=F, mods=alt, date=d), None
                 gain = max(base, v_new or 0.0) - max(base, v_old or 0.0)
                 bar = steps[k_e].threshold
-                cands.append(Swap(s, d, early, eg, late, lg, float(bar or 0.0), float(gain), spill=sp_,
+                cands.append(Swap(s, d, early, eg, late, lg, float(bar or 0.0), float(gain), spill=sp_, freed=fr_,
                                   steps=steps, old_steps=list(sp.seq)))
     cands.sort(key=lambda w: -w.gain)
     taken_sd, taken_u, keep, busy = set(), set(), [], set()

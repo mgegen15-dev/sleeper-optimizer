@@ -51,7 +51,52 @@ class Draws:
 
 
 def simulate_plan(plan: Plan, draws: Draws) -> np.ndarray:
-    """Final team total per simulation, following the plan's threshold (lock) policy.
+    tot, val = _simulate(plan, draws)
+    for s in val:
+        tot = tot + val[s]
+    # a stream whose lock frees the slot's later games: on paths where the early player was locked, the week is
+    # played by the plan with those games moved into other slots (same draws, so tonight is identical)
+    for w in getattr(plan, "swaps", None) or []:
+        if not (w.applied and w.freed):
+            continue
+        alt = _freed_plan(plan, w)
+        lock = _first_take(alt, draws, w.slot_index)
+        if lock is not None and lock.any():
+            tot = np.where(lock, simulate_plan(alt, draws), tot)
+    return tot
+
+
+def _freed_plan(plan, w):
+    import copy
+    d, mods = w.freed["date"], w.freed["mods"]
+    slots = []
+    for sp in plan.slots:
+        sp2 = copy.copy(sp)
+        if sp.index == w.slot_index:
+            sp2.seq = [st for st in sp.seq if st.game.date <= d]
+            sp2.fallback = None
+        elif sp.index in mods:
+            sp2.seq = [st for st in sp.seq if st.game.date <= d] + list(mods[sp.index])
+        slots.append(sp2)
+    sw = [copy.copy(x) for x in plan.swaps]
+    for x in sw:
+        if x.slot_index == w.slot_index and x.date == w.date:
+            x.freed = None
+    return Plan(slots, plan.ev, plan.day_assign, sw)
+
+
+def _first_take(plan, draws, s):
+    """Paths on which slot s's first step (the early player) was taken, i.e. locked."""
+    sp = plan.slots[s]
+    if not sp.seq or sp.seq[0].threshold is None:
+        return None
+    st = sp.seq[0]
+    x = draws.get(st.pid, st.game)
+    return x >= st.threshold
+
+
+def _simulate(plan: Plan, draws: Draws, gone0: dict | None = None):
+    """(constant part, per-slot values). Final team total per simulation, following the plan's threshold (lock) policy.
     All slots are walked together in tip order, because one player can appear in several slots on different
     days: once he's locked (or ends the week) in one slot, his later steps elsewhere are skipped on that path.
     A slot's fallback player (used when the last player is ruled out before tip) backs up one slot per path."""
@@ -71,7 +116,7 @@ def simulate_plan(plan: Plan, draws: Draws) -> np.ndarray:
             tot += sp.option
     events.sort(key=lambda e: (e[0], e[1], e[2]))
     val, done = {}, {}
-    gone, fb_used = {}, {}
+    gone, fb_used = dict(gone0 or {}), {}
     first_take, first_avail = {}, {}
     no = np.zeros(n, bool)
     for _, s, k, sp, st in events:
@@ -118,9 +163,7 @@ def simulate_plan(plan: Plan, draws: Draws) -> np.ndarray:
         x_l = draws.get(w.late, w.late_game)
         v = x_l if v is None else np.where(x_l >= sp_["thr_L"], x_l, v)
         val[t] = np.where(mask, v, val[t])
-    for s in val:
-        tot += val[s]
-    return tot
+    return tot, val
 
 
 def p_win(me: np.ndarray, opp: np.ndarray) -> float:

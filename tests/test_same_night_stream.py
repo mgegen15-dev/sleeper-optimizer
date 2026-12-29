@@ -105,7 +105,7 @@ def test_late_player_can_move_to_another_slot_when_the_early_one_is_locked():
     """Dec 29 2026 recheck: with the early player locked, the late player can still take another slot whose early
     player is done (his score dropped). That lowers the early player's lock bar and adds value."""
     book = Book({"L": M("L", 40), "E": M("E", 30), "T": M("T", 22), "U": M("U", 25)})
-    games = {"L": [G(TUE, 21), G(THU, 19)], "E": [G(TUE, 18)], "T": [G(TUE, 18)], "U": [G(THU, 19)]}
+    games = {"L": [G(TUE, 21)], "E": [G(TUE, 18)], "T": [G(TUE, 18)], "U": [G(THU, 19)]}   # no later L game: spill only
     pos = {"L": ["SG"], "E": ["SG"], "T": ["SG"], "U": ["SG"]}
     plan = plan_week(book, ["SG", "UTIL"], ["L", "E", "T", "U"], games, pos)
     w = next(w for w in plan.swaps if w.date == TUE and w.late == "L")
@@ -130,11 +130,11 @@ def test_seats_swap_so_the_late_player_has_a_slot_to_go_to():
     from optimize.lineup import Plan, SlotPlan, Step, _restop, _same_night_streams
     book = Book({"L": M("L", 40), "E": M("E", 30, r=list(R * 1.4)), "T7": M("T7", 24), "T6": M("T6", 22),
                  "U": M("U", 25), "V": M("V", 25)})
-    g = {"L": [G(TUE, 21), G(THU, 19)], "E": [G(TUE, 18)], "T7": [G(TUE, 19)], "T6": [G(TUE, 18)],
+    g = {"L": [G(TUE, 21)], "E": [G(TUE, 18)], "T7": [G(TUE, 19)], "T6": [G(TUE, 18)],
          "U": [G(THU, 19)], "V": [G(THU, 19)]}
     pos = {"L": ["SG"], "E": ["SG"], "T7": ["PF"], "T6": ["PF"], "U": ["SG"], "V": ["PF"]}
     names = ["SG", "UTIL", "F"]
-    seqs = [[Step("L", g["L"][0], None), Step("L", g["L"][1], None)],
+    seqs = [[Step("L", g["L"][0], None)],
             [Step("T7", g["T7"][0], None), Step("U", g["U"][0], None)],
             [Step("T6", g["T6"][0], None), Step("V", g["V"][0], None)]]
     slots = [SlotPlan(k, n, seq=q) for k, (n, q) in enumerate(zip(names, seqs))]
@@ -150,3 +150,23 @@ def test_seats_swap_so_the_late_player_has_a_slot_to_go_to():
     off = without_swap(on, next(x for x in on.swaps if x.applied and x.late == "L"))
     gain_sim = simulate_plan(on, dr).mean() - simulate_plan(off, dr).mean()
     assert abs(gain_sim - w.gain) < 0.4
+
+
+def test_locking_the_early_player_frees_the_late_players_later_games():
+    """Dec 29 2026 trace: once the early SG player is locked, the late player's later games are free for UTIL.
+    The engine priced the lock as if they were lost (bar 51.9; a full re-plan gave ~47.5). Synthetic players."""
+    book = Book({"L": M("L", 40), "E": M("E", 30, r=list(R * 1.4)), "T": M("T", 24), "U": M("U", 15)})
+    games = {"L": [G(TUE, 21), G(THU, 19)], "E": [G(TUE, 18)], "T": [G(TUE, 19)], "U": [G(THU, 19)]}
+    pos = {"L": ["SG"], "E": ["SG"], "T": ["PF"], "U": ["PF"]}
+    plan = plan_week(book, ["SG", "UTIL"], ["L", "E", "T", "U"], games, pos, pinned={("T", TUE): 1})
+    w = next(w for w in plan.swaps if w.date == TUE and w.early == "E" and w.late == "L")
+    assert w.spill is None, "UTIL's tonight player is still playing at 9 PM: no slot for L tonight"
+    assert w.freed and w.freed["F"] > 1.0, "L's Thursday game can replace U in UTIL once SG is locked"
+    assert w.freed["F"] < 25 - 15, "only worth it on nights when T doesn't lock UTIL first"
+    one_slot = _restop_bar(book, plan, w)
+    assert abs((one_slot - w.bar) - w.freed["F"]) < 1e-6, "the bar drops by exactly what the freed games add"
+    dr = Draws(book, 60000, 11)
+    on = with_swap(plan, w) if not w.applied else plan
+    off = without_swap(on, next(x for x in on.swaps if x.applied and x.late == "L"))
+    gain_sim = simulate_plan(on, dr).mean() - simulate_plan(off, dr).mean()
+    assert abs(gain_sim - w.gain) < 0.4 and gain_sim > 0, (gain_sim, w.gain)
