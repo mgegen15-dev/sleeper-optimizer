@@ -2,7 +2,7 @@
 starts first; lock him if he beats the bar, otherwise swap the late player in. Synthetic players only."""
 from optimize.lineup import plan_week, without_swap, with_swap, SWAP_MIN_GAIN
 from optimize.montecarlo import Draws, simulate_plan
-from tests.test_planner_audit import Book, G, M
+from tests.test_planner_audit import Book, G, M, R
 
 TUE, THU = "2026-12-08", "2026-12-10"
 
@@ -122,3 +122,31 @@ def test_late_player_can_move_to_another_slot_when_the_early_one_is_locked():
 def _restop_bar(book, plan, w):
     from optimize.lineup import _restop
     return _restop(book, w.slot_index, w.steps[1:], plan.slots)[0]
+
+
+def test_seats_swap_so_the_late_player_has_a_slot_to_go_to():
+    """UTIL's tonight player tips at 7 PM (not done by the 9 PM tip); F's tips at 6 PM and fits UTIL. Swapping the
+    two seats tonight gives the late player a slot if the early SG player is locked (Dec 29 recheck)."""
+    from optimize.lineup import Plan, SlotPlan, Step, _restop, _same_night_streams
+    book = Book({"L": M("L", 40), "E": M("E", 30, r=list(R * 1.4)), "T7": M("T7", 24), "T6": M("T6", 22),
+                 "U": M("U", 25), "V": M("V", 25)})
+    g = {"L": [G(TUE, 21), G(THU, 19)], "E": [G(TUE, 18)], "T7": [G(TUE, 19)], "T6": [G(TUE, 18)],
+         "U": [G(THU, 19)], "V": [G(THU, 19)]}
+    pos = {"L": ["SG"], "E": ["SG"], "T7": ["PF"], "T6": ["PF"], "U": ["SG"], "V": ["PF"]}
+    names = ["SG", "UTIL", "F"]
+    seqs = [[Step("L", g["L"][0], None), Step("L", g["L"][1], None)],
+            [Step("T7", g["T7"][0], None), Step("U", g["U"][0], None)],
+            [Step("T6", g["T6"][0], None), Step("V", g["V"][0], None)]]
+    slots = [SlotPlan(k, n, seq=q) for k, (n, q) in enumerate(zip(names, seqs))]
+    for sp in slots:
+        sp.value, sp.seq = _restop(book, sp.index, sp.seq, slots)
+    plan = Plan(slots, sum(sp.value for sp in slots), {TUE: {0: "L", 1: "T7", 2: "T6"}, THU: {0: "L", 1: "U", 2: "V"}})
+    _same_night_streams(plan, book, names, list(g), g, pos, {}, {})
+    w = next(w for w in plan.swaps if w.date == TUE and w.late == "L" and w.early == "E")
+    assert w.spill and w.spill.get("reseat"), "the late player gets a slot by swapping tonight's seats"
+    assert plan.slots[w.spill["t"]].slot == "UTIL" and w.spill["T"] == "T6"
+    dr = Draws(book, 60000, 5)
+    on = with_swap(plan, w) if not w.applied else plan
+    off = without_swap(on, next(x for x in on.swaps if x.applied and x.late == "L"))
+    gain_sim = simulate_plan(on, dr).mean() - simulate_plan(off, dr).mean()
+    assert abs(gain_sim - w.gain) < 0.4
