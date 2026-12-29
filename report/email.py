@@ -173,6 +173,9 @@ def text(ctx) -> str:
     for c in ctx.get("conditional") or []:
         L.append(f"  IF: {c['player']} is confirmed active before {c['before'] or 'tip'}, swap him in for {c['replaces']} ({c['slot']}) "
                  f"({c['gain'] * 100:+.1f} ± {c['se'] * 100:.1f}pp)")
+    for c in ctx.get("streams") or []:
+        if not c["applied"]:
+            L.append(f"  {c['text']}")
     rows = ctx.get("players") or []
     if rows:
         L += ["", "WHERE EVERY PLAYER STANDS"]
@@ -205,6 +208,8 @@ def text(ctx) -> str:
             L.append(f"  +{w['add']} / {who}  bid ${w['bid']}{avail}  "
                      f"P(win) {_pp(w['dpwin'])}  playoffs {_pp(w['dplayoff'])}"
                      + waiver_risk(w))
+            if w.get("plan"):
+                L.append(f"        then start him: {w['plan']}")
         if ctx.get("waivers") is not None and not rec:
             L.append(f"  {no_waiver_line(ctx)}")
         for w in watch:
@@ -320,6 +325,8 @@ def html(ctx) -> str:
     inner += "".join(_action_card("DON'T", d, "") for d in ctx.get("dont") or [])
     inner += "".join(_action_card("MOVE", f"IF {c['player']} is confirmed active before {c['before'] or 'tip'}: swap him in for {c['replaces']} ({c['slot']})",
                                   f"Only once his status is announced ({c['gain'] * 100:+.1f} ± {c['se'] * 100:.1f}pp)", c["gain"]) for c in ctx.get("conditional") or [])
+    inner += "".join(_action_card("KEEP", c["text"], "Same-night stream, priced on the same paths", None)
+                     for c in ctx.get("streams") or [] if not c["applied"])
     card("Lineup moves", inner)
     # 4) where every player stands
     rows = ctx.get("players") or []
@@ -352,7 +359,8 @@ def html(ctx) -> str:
     if ctx.get("waivers") is not None or ctx.get("trades") is not None or ctx.get("playoff") is not None:
         rec, watch = split_waivers(ctx.get("waivers"))
         inner = "".join(_action_card("MOVE", f"Add {w['add']}, " + (f"move {w['ir_stash_name']} to IR" if w.get("ir_stash_name") else _drop(w["drop"])),
-                                     f"Bid ${w['bid']}{waiver_avail(w)} · playoffs {_pp(w['dplayoff'])}{waiver_risk(w)}", w["dpwin"])
+                                     f"Bid ${w['bid']}{waiver_avail(w)} · playoffs {_pp(w['dplayoff'])}{waiver_risk(w)}"
+                                     + (f" · then start him: {w['plan']}" if w.get("plan") else ""), w["dpwin"])
                         for w in rec if not w.get("combo"))
         inner = "".join(f'<div class="t" style="font-size:13px;color:#374151;margin:0 0 6px">{escape(combo_line(w))}</div>'
                         for w in combos(ctx.get("waivers"), True)) + inner

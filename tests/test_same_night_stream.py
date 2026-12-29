@@ -1,0 +1,92 @@
+"""Same-night streaming in one slot (Dec 29 2026): a player whose game is final before the slot's late player tips
+starts first; lock him if he beats the bar, otherwise swap the late player in. Synthetic players only."""
+from optimize.lineup import plan_week, without_swap, with_swap, SWAP_MIN_GAIN
+from optimize.montecarlo import Draws, simulate_plan
+from tests.test_planner_audit import Book, G, M
+
+TUE, THU = "2026-12-08", "2026-12-10"
+
+
+def _setup(e_mu=35, e_hh=18, l_hh=21):
+    book = Book({"L": M("L", 40), "E": M("E", e_mu)})
+    games = {"L": [G(TUE, l_hh), G(THU, 19)], "E": [G(TUE, e_hh)]}
+    pos = {"L": ["SG"], "E": ["SG"]}
+    return book, games, pos
+
+
+def test_early_player_streams_before_late_player():
+    book, games, pos = _setup()
+    plan = plan_week(book, ["SG"], ["L", "E"], games, pos, current={"L": 0})
+    w = next(w for w in plan.swaps if w.applied)
+    assert (w.early, w.late, w.date) == ("E", "L", TUE)
+    assert plan.day_assign[TUE][0] == "E", "the early player is who sits in the slot at tip"
+    tue = [st for st in plan.slots[0].seq if st.game.date == TUE]
+    assert [st.pid for st in tue] == ["E", "L"] and tue[0].game.tip < tue[1].game.tip
+    assert tue[0].threshold == w.bar and w.bar > 40, "lock him only above what the late player and Thursday are worth"
+    dr = Draws(book, 40000, 7)
+    gain_sim = simulate_plan(plan, dr).mean() - simulate_plan(without_swap(plan, w), dr).mean()
+    assert gain_sim > SWAP_MIN_GAIN and abs(gain_sim - w.gain) < 0.5
+
+
+def test_overlapping_games_cannot_stream():
+    book, games, pos = _setup(e_hh=20, l_hh=21)          # early game isn't final by the 9 PM tip
+    plan = plan_week(book, ["SG"], ["L", "E"], games, pos)
+    assert not [w for w in plan.swaps if w.date == TUE]
+
+
+def test_tiny_gain_is_priced_but_not_applied():
+    book, games, pos = _setup(e_mu=8)
+    plan = plan_week(book, ["SG"], ["L", "E"], games, pos)
+    assert not [w for w in plan.swaps if w.applied]
+    tue = [st.pid for st in plan.slots[0].seq if st.game.date == TUE]
+    assert len(tue) == 1
+
+
+def test_with_swap_prices_a_shown_option():
+    book, games, pos = _setup(e_mu=20)
+    plan = plan_week(book, ["SG"], ["L", "E"], games, pos)
+    for w in plan.swaps:
+        p2 = with_swap(plan, w) if not w.applied else without_swap(plan, w)
+        assert len(p2.slots[0].seq) != len(plan.slots[0].seq)
+
+
+# ------------------------------------------------------------------------------------------- end to end (email)
+def _stream_snap():
+    from tests import test_score_crosscheck as X
+    snap = X.make_snap(sleeper_pts=(0.0, 0.0))
+    snap.team_games["TD"] = X.games("TD", [("2026-11-27", 17, False, False)])   # early game, final by ~7:30 PM
+    snap.team_games["TC"] = X.games("TC", [("2026-11-27", 21, False, False)])   # late game, 9 PM
+    snap.league["roster_positions"] = ["UTIL", "BN", "BN", "BN", "BN"]
+    m = snap.matchups[6][0]
+    m.update(starters=["a1"], starters_points=[0.0], points=0.0)
+    o = snap.matchups[6][1]
+    o.update(starters=["o1"], starters_points=[0.0])
+    for pid in ("a3", "a4"):
+        for lg in snap.logs[pid]:
+            lg.fp = (44.0 if pid == "a4" else 50.0) + ((int(lg.date[-2:]) * 7) % 11 - 5) * 5.0
+    return snap
+
+
+def test_email_shows_tonights_stream(monkeypatch, tmp_path):
+    import copy as _c
+    from data import news as nw
+    from tests import test_score_crosscheck as X
+    import main as Mn
+    from report import email as em
+    monkeypatch.setattr(nw, "apply", lambda *a, **k: [])
+    cfg = _c.deepcopy(X.CFG)
+    cfg["cache_dir"] = str(tmp_path)
+    snap = _stream_snap()
+    snap.offline = True
+    ctx, me = Mn.analyse(snap, cfg, "postgame", {}, {})
+    tn = [c for c in ctx["streams"]]
+    assert tn, "a same-night pair in one slot must be priced"
+    c = tn[0]
+    assert {c["early"], c["late"]} == {"Dov Depth", "Cal Comer"} and c["early"] == "Dov Depth"
+    body = em.text(ctx)
+    assert c["text"][:40].lower() in body.lower(), "the stream instruction is in the email"
+    if c["applied"]:
+        assert "Comer 9:00 PM" in body, "tonight's lineup row names the late player after the early one"
+    if c["applied"]:
+        row = next(r for r in ctx["players"] if r["name"] == "Cal Comer")
+        assert "after Dov Depth's game" in row["reason"]
