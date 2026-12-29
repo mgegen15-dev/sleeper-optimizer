@@ -317,6 +317,8 @@ def analyse(snap, cfg, mode, timings, state=None):
         snap.failures.append(f"Calibration logging failed ({type(e).__name__})")
     snap._cfg = cfg
     ctx.update(build_view(snap, cfg, mode, me, book, locks, moves, tonight | used, lineup_date, plays_on, ctx))
+    for card in pickup_cards(snap, waivers, tonight, lineup_date, today):
+        ctx.setdefault("move_cards", []).insert(0, card)
     # "Why not pull him?" for every unlocked starter, on the same paths
     try:
         wnp = alt.why_not_pull(snap, cfg, book, me, opp.totals, draws, values_ros=vals)
@@ -754,6 +756,28 @@ def build_tonight_lineup(snap, me, book, rid, wdates):
     return dict(today=today, lineup_date=lineup_date, plays_on=plays_on, lineup=lineup, moves=moves,
                 tonight=tonight, used=used, bench_tonight=bench_tonight, moved_in=moved_in, conflicts=conflicts)
 
+def pickup_cards(snap, waivers, tonight_pids, lineup_date, today):
+    """A recommended pickup for an open roster spot who plays tonight goes on the lineup, as an exact move: who to
+    add, which slot, and who sits for him (Dec 29 2026: the pickup was in WAIVERS but tonight's lineup ignored him)."""
+    cards = []
+    if lineup_date != today:
+        return cards
+    for w in waivers or []:
+        if not w.get("recommend") or w.get("combo") or w.get("drop") or w.get("ir_stash") or w.get("waivers"):
+            continue
+        tn = w.get("tonight") or {}
+        pid = next((p for k, p in tn.items() if snap.pname(p) == w["add"]), None)
+        if pid is None:
+            continue
+        slot = next(k for k, p in tn.items() if p == pid).split("#")[0]
+        sits = [snap.pname(p) for p in tonight_pids if p not in set(tn.values())]
+        cards.append(dict(text=f"Pick up {w['add']} (open roster spot, no drop) and start him at {slot} tonight"
+                               + (f"; {', '.join(sits)} sits" if sits else "")
+                               + (f" (instant add until his {w['until']} tip)" if w.get("until") else ""),
+                          dpwin=w.get("dpwin"), proof=f"Priced with the whole week re-planned: {w.get('plan', '')}"))
+    return cards
+
+
 def same_night_streams(snap, me, draws, opp_totals, lineup_date):
     """Tonight's same-night streams (two players, one slot): the ones the plan uses, as an instruction, and the
     best ones it priced but skipped, so the option is always on the page. P(win) on the same paths."""
@@ -761,9 +785,14 @@ def same_night_streams(snap, me, draws, opp_totals, lineup_date):
     from optimize.montecarlo import simulate_plan
     out = []
     base = p_win(me.totals, opp_totals)
+    shown = 0
     for w in getattr(me.plan, "swaps", []) or []:
         if w.date != lineup_date:
             continue
+        if not w.applied:
+            shown += 1
+            if shown > 3:
+                continue
         other = without_swap(me.plan, w) if w.applied else with_swap(me.plan, w)
         pw_o = p_win(simulate_plan(other, draws), opp_totals)
         dp = (base - pw_o) if w.applied else (pw_o - base)
