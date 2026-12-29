@@ -798,10 +798,15 @@ def same_night_streams(snap, me, draws, opp_totals, lineup_date, book=None):
         dp = (base - pw_o) if w.applied else (pw_o - base)
         slot = me.plan.slots[w.slot_index].slot
         e, l_ = snap.pname(w.early), snap.pname(w.late)
+        spill = ""
+        if w.spill:
+            t_slot, t_name = me.plan.slots[w.spill["t"]].slot, snap.pname(w.spill["T"])
+            spill = (f"; if you lock him, {l_} still plays: put him into {t_slot} for {t_name} unless "
+                     f"{t_name.split()[-1]} scored {w.spill['W']:.1f}+ (then lock {t_name.split()[-1]} too)")
         if w.applied:
             txt = (f"stream {slot} tonight: start {e} ({tip_str(w.early_game)}); after his game, lock him if he scores "
-                   f"{w.bar:.1f}+, otherwise bench him and start {l_} before his {tip_str(w.late_game)} tip "
-                   f"({dp * 100:+.1f}pp vs {l_} alone)")
+                   f"{w.bar:.1f}+, otherwise bench him and start {l_} before his {tip_str(w.late_game)} tip"
+                   f"{spill} ({dp * 100:+.1f}pp vs {l_} alone)")
         else:
             p_lock = None
             if book is not None:
@@ -810,7 +815,7 @@ def same_night_streams(snap, me, draws, opp_totals, lineup_date, book=None):
                 p_lock = float(m_.p_play * np.mean(m_.mu * f_ * m_.R >= w.bar))
             chance = (f" ({e.split()[-1]} clears {w.bar:.1f} {p_lock:.0%} of the time)" if p_lock is not None else "")
             txt = (f"Also priced: {e} ({tip_str(w.early_game)}) in {slot} before {l_} ({tip_str(w.late_game)}): it only "
-                   f"pays if {e.split()[-1]} scores {w.bar:.1f}+ so you lock him{chance}; {dp * 100:+.1f}pp. "
+                   f"pays if {e.split()[-1]} scores {w.bar:.1f}+ so you lock him{chance}{spill}; {dp * 100:+.1f}pp. "
                    f"Not worth a mid-night swap")
         out.append(dict(slot=slot, early=e, late=l_, bar=w.bar, applied=w.applied, dpwin=dp, gain=w.gain, text=txt,
                         late_tip=tip_str(w.late_game), early_tip=tip_str(w.early_game)))
@@ -857,6 +862,8 @@ def reseat_chains(snap, me, lineup_date, plays_on):
         me.plan.day_assign[d] = {perm.get(k, k): v for k, v in a.items()}
     for w in getattr(me.plan, "swaps", []) or []:
         w.slot_index = perm.get(w.slot_index, w.slot_index)
+        if w.spill:
+            w.spill["t"] = perm.get(w.spill["t"], w.spill["t"])
 
 
 def build_view(snap, cfg, mode, me, book, locks, moves, in_lineup, lineup_date, plays_on, ctx):

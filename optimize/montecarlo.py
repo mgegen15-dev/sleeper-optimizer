@@ -72,6 +72,7 @@ def simulate_plan(plan: Plan, draws: Draws) -> np.ndarray:
     events.sort(key=lambda e: (e[0], e[1], e[2]))
     val, done = {}, {}
     gone, fb_used = {}, {}
+    first_take, first_avail = {}, {}
     no = np.zeros(n, bool)
     for _, s, k, sp, st in events:
         if s not in val:
@@ -94,9 +95,29 @@ def simulate_plan(plan: Plan, draws: Draws) -> np.ndarray:
             fb_used[key] = fb_used.get(key, no) | use
             gone[fpid] = gone.get(fpid, no) | use
         take = avail if st.threshold is None else (avail & (x >= st.threshold))
+        if k == 0:
+            first_take[s], first_avail[s] = take, avail
         val[s][take] = x[take]
         done[s] |= take
         gone[st.pid] = gone.get(st.pid, no) | (take & ~(last & (sp.fallback is not None) & ~pl))
+    # same-night streams with a spill: on paths where the early player was locked, the late player takes another
+    # slot t whose early player T scored under W (T's score is dropped, the late player then t's later chain)
+    for w in getattr(plan, "swaps", None) or []:
+        sp_ = w.spill if w.applied else None
+        if not sp_ or w.slot_index not in first_take or sp_["t"] not in first_avail:
+            continue
+        t = sp_["t"]
+        x_t = draws.get(sp_["T"], sp_["T_game"])
+        mask = first_take[w.slot_index] & first_avail[t] & (x_t < sp_["W"])
+        if not mask.any():
+            continue
+        v = None
+        for st in reversed(sp_["later"]):
+            x = draws.get(st.pid, st.game)
+            v = x if (v is None or st.threshold is None) else np.where(x >= st.threshold, x, v)
+        x_l = draws.get(w.late, w.late_game)
+        v = x_l if v is None else np.where(x_l >= sp_["thr_L"], x_l, v)
+        val[t] = np.where(mask, v, val[t])
     for s in val:
         tot += val[s]
     return tot
