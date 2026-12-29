@@ -803,6 +803,11 @@ def same_night_streams(snap, me, draws, opp_totals, lineup_date, book=None):
             t_slot, t_name = me.plan.slots[w.spill["t"]].slot, snap.pname(w.spill["T"])
             spill = (f"; if you lock him, {l_} still plays: put him into {t_slot} for {t_name} unless "
                      f"{t_name.split()[-1]} scored {w.spill['W']:.1f}+ (then lock {t_name.split()[-1]} too)")
+            rs = w.spill.get("reseat")
+            if rs:
+                b_slot = me.plan.slots[rs["b"]].slot
+                spill = (f"; seat {t_name} at {t_slot} and {snap.pname(rs['into_b'])} at {b_slot} tonight so {l_} has "
+                         f"a slot to go to" + spill)
         if w.applied:
             txt = (f"stream {slot} tonight: start {e} ({tip_str(w.early_game)}); after his game, lock him if he scores "
                    f"{w.bar:.1f}+, otherwise bench him and start {l_} before his {tip_str(w.late_game)} tip"
@@ -864,6 +869,8 @@ def reseat_chains(snap, me, lineup_date, plays_on):
         w.slot_index = perm.get(w.slot_index, w.slot_index)
         if w.spill:
             w.spill["t"] = perm.get(w.spill["t"], w.spill["t"])
+            if w.spill.get("reseat"):
+                w.spill["reseat"]["b"] = perm.get(w.spill["reseat"]["b"], w.spill["reseat"]["b"])
 
 
 def build_view(snap, cfg, mode, me, book, locks, moves, in_lineup, lineup_date, plays_on, ctx):
