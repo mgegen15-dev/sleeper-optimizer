@@ -144,6 +144,16 @@ def evaluate(snap, cfg, book, book_ros, me_week, opp_week, season, base_po, toda
         d_ros = value_ros_of(book_ros, snap, c) - value_ros.get(drop, 0.0)
         screened.append((dpw * 100 + d_ros, c))
     screened.sort(reverse=True)
+    # Baseline for the finalists on the SAME solver, sims and season run as each candidate, so a delta is only the
+    # pickup (Dec 29 2026: the main engine's totals as the baseline made a drop with nobody added read ~+1pp).
+    base_full = solve_team(snap, rid, book, Draws(book, sims["n_week"], sims["seed"], live=getattr(snap, "live_points", None)),
+                           vs=opp_week.totals, inp=team_inputs(snap, rid), passes=1)
+    base_pw = p_win(base_full.totals, opp_week.totals)
+    try:
+        po0, _ = season.run(rosters={rid: list(r["players"])}, week_totals={rid: base_full.totals})
+        base_po = dict(base_po, **{rid: po0[rid]})
+    except Exception:
+        pass
     out = []
     for _, c in screened[: wc["finalists"]]:
         options = []
@@ -169,7 +179,8 @@ def evaluate(snap, cfg, book, book_ros, me_week, opp_week, season, base_po, toda
                         claim_deadline=claim_deadline(ws) if wait else None,
                         clears=ws["clears"].strftime("%a") if ws.get("clears") else None,
                         until=ws["until"].strftime("%I:%M %p").lstrip("0") if ws.get("until") else None,
-                        add_mu=book.get(c).mu, drop_mu=(book.get(drop).mu if drop else None)))
+                        add_mu=book.get(c).mu, drop_mu=(book.get(drop).mu if drop else None),
+                        plan=plan_text(tw.plan, c, snap.now.date().isoformat())))
     for d in out:
         d["budget_left"] = budget - d["bid"]
         d["exp_dplayoff"] = d["dplayoff"] * d["p_claim"]
@@ -234,6 +245,19 @@ def evaluate(snap, cfg, book, book_ros, me_week, opp_week, season, base_po, toda
                         instant_only=(dpw_i, dpo_i), both=(dpw_b, dpo_b), waivers=True, recommend=False,
                         claim_deadline=cl.get("claim_deadline"), add_mu=None, drop_mu=None))
     return out
+
+
+def plan_text(plan, pid, today) -> str:
+    """Where the plan that priced this pickup plays him, e.g. "UTIL tonight 7:00 PM, SG Thu 6:30 PM"."""
+    parts = []
+    for sp in plan.slots:
+        for st in sp.seq:
+            if st.pid != pid or not getattr(st.game, "tip", None):
+                continue
+            t = st.game.tip.strftime("%I:%M %p").lstrip("0")
+            when = f"tonight {t}" if st.game.date == today else f"{st.game.tip:%a} {t}"
+            parts.append((st.game.tip, f"{sp.slot} {when}"))
+    return ", ".join(x for _, x in sorted(parts))
 
 
 def _price_free_spots(out, spots, wc, budget, weeks_left, p_win_claim):

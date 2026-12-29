@@ -73,6 +73,10 @@ def game_str(g):
 
 
 # ---------------------------------------------------------------------------------------- engine
+class _SkipTrades(Exception):
+    pass
+
+
 def analyse(snap, cfg, mode, timings, state=None):
     sims = cfg["sims"]
     rid = cfg["roster_id"]
@@ -164,6 +168,14 @@ def analyse(snap, cfg, mode, timings, state=None):
     tl = build_tonight_lineup(snap, me, book, rid, wdates)
     today, lineup_date, plays_on = tl["today"], tl["lineup_date"], tl["plays_on"]
     lineup, moves, tonight, used = tl["lineup"], tl["moves"], tl["tonight"], tl["used"]
+    try:
+        streams = same_night_streams(snap, me, draws, opp.totals, lineup_date)
+    except Exception as e:
+        streams = []
+        snap.failures.append(f"Same-night stream pricing failed ({type(e).__name__})")
+    for st_ in streams:
+        if st_["applied"]:
+            moves.append(st_["text"])
 
     locked_list = [f"{snap.pname(s.pid)} {s.x:.1f} ({s.lock_source or 'inferred'})" for s in me.states if s.locked]
 
@@ -186,7 +198,10 @@ def analyse(snap, cfg, mode, timings, state=None):
     assumptions = []
     waivers = trades = None
     playoff = None
-    if mode == "pregame":
+    # Pickups run in every email while a roster spot is empty (Dec 29 2026: the 5:03 AM post-game email had none);
+    # trades stay pre-game only.
+    spots_open = wv.open_spots(snap, rid)
+    if mode == "pregame" or spots_open > 0:
         try:
             t = time.time()
             book_ros = ModelBook(completed_logs(snap.logs, snap.team_games), snap.players, snap.proj, cfg, proj_dates=wdates, ros=True)
@@ -206,6 +221,8 @@ def analyse(snap, cfg, mode, timings, state=None):
             timings["waivers_s"] = round(time.time() - t, 1)
             t = time.time()
             try:
+                if mode != "pregame":
+                    raise _SkipTrades
                 screen = SeasonSim(snap, cfg, book_ros, wt, sims["n_season_screen"], sims["seed"] + 1)
                 screen.mu_cache = full.mu_cache
                 base_s = screen.run()[0]
@@ -213,6 +230,8 @@ def analyse(snap, cfg, mode, timings, state=None):
                 trades = [dict(t_, team=snap.team_name(t_["rid"]), give=" + ".join(map(snap.pname, t_["give"])),
                                get=" + ".join(map(snap.pname, t_["get"]))) for t_ in res[: cfg["trades"]["show"]]]
                 timings["trade_candidates_screened"] = ncand
+            except _SkipTrades:
+                pass
             except Exception as e:
                 assumptions.append(f"Trade search failed: {type(e).__name__}: {e}")
             timings["trades_s"] = round(time.time() - t, 1)
@@ -287,7 +306,7 @@ def analyse(snap, cfg, mode, timings, state=None):
                              margin_p90=float(np.percentile(margin, 90))),
                lineup=lineup, bench_tonight=tl["bench_tonight"],
                moves=moves, locks=locks, locked_list=locked_list, waivers=waivers, trades=trades, assumptions=assumptions,
-               playoff=playoff)
+               playoff=playoff, streams=streams)
     # forward calibration test: log our P(win) and a Sleeper-style one (state only; scored at week end)
     from optimize import calibration as cal
     try:
@@ -367,14 +386,22 @@ def analyse(snap, cfg, mode, timings, state=None):
         pid = next((p for p in proofs if snap.pname(p) == d["player"]), None)
         if pid:
             d["proof"] = proofs[pid]
+    rec_adds = {w["add"] for w in ctx.get("waivers") or [] if w.get("recommend") and not w.get("combo") and not w.get("drop")}
     for card in ctx.get("move_cards") or []:
         hit = next((w for w in swap_checks if f"Move {w['pick']} into" in card["text"]), None)
+        if hit and hit.get("fa_better") and hit["best"] in rec_adds:
+            best_card = max((w for w in swap_checks if w.get("fa_better") and w["best"] == hit["best"]),
+                            key=lambda w: w["best_pwin"] - w["pick_pwin"])
+            if best_card is not hit:       # one pickup starts in one slot: name it only where it gains the most
+                hit = dict(hit, fa_better=False)
         if hit:
             card["proof"] = (f"pick {hit['pick_pwin'] * 100:.1f}% vs {hit['best']} {hit['best_pwin'] * 100:.1f}% "
                              f"({hit['diff'] * 100:+.1f} ± {hit['se'] * 100:.1f}{', tie' if hit['tie'] else ''})"
                              + (f" · self-check: {hit['best']} is better beyond noise, start him instead" if hit["overturned"] else "")
-                             + (f" · {hit['best']} scores higher but is a free-agent pickup ({'drop ' + hit['best_drop'] if hit.get('best_drop') else 'no drop needed'}); "
-                                f"roster moves are judged in WAIVERS, so {hit['pick']} is tonight's start" if hit.get("fa_better") else ""))
+                             + ((f" · {hit['best']} fits your open roster spot (no drop): add him (WAIVERS) and start him here "
+                                 f"instead of {hit['pick']}" if not hit.get("best_drop") and hit["best"] in rec_adds else
+                                 f" · {hit['best']} scores higher but is a free-agent pickup ({'drop ' + hit['best_drop'] if hit.get('best_drop') else 'no drop needed'}); "
+                                 f"roster moves are judged in WAIVERS, so {hit['pick']} is tonight's start") if hit.get("fa_better") else ""))
     from optimize import consistency as cons   # one email, one plan: reconcile to tonight's lineup, then check
     try:
         ctx["reconciled"] = cons.reconcile(ctx, bar_pp=cfg.get("waivers", {}).get("drop_threshold_pwin_pp", 3.0))
@@ -572,6 +599,12 @@ def build_tonight_lineup(snap, me, book, rid, wdates):
                        lock="last game" if step.threshold is None else f"{step.threshold:.1f}")
             used.add(pid)
             tonight.add(pid)
+            sw = next((w for w in getattr(me.plan, "swaps", []) or [] if w.applied and w.slot_index == sp.index
+                       and w.date == lineup_date and w.early == pid), None)
+            if sw is not None:              # same-night stream: the late player goes in after this game
+                row["note"] = (f"then: if he scores under {sw.bar:.1f}, bench him and start {snap.pname(sw.late)} "
+                               f"before {tip_str(sw.late_game)}")
+                used.add(sw.late)
         else:
             open_idx.append(len(lineup))       # nobody planned here tonight: filled in the second pass below
         new_pid = assign.get(sp.index)
@@ -579,8 +612,11 @@ def build_tonight_lineup(snap, me, book, rid, wdates):
             new_pid = None               # ruled out tonight: the planner's pick is dropped, the slot is refilled below
         if new_pid and new_pid != stt.pid:
             changed.append((sp.slot, new_pid, stt))
+        tn_step = next((st for st in sp.seq if st.game.date == lineup_date and st.pid == new_pid), None)
         row["then"] = ", ".join(f"{snap.pname(st.pid).split()[-1]} {clock(st.game, today)}" for st in sp.seq
-                                if st.game.date > lineup_date)
+                                if st.game.date > lineup_date or (tn_step is not None and st is not tn_step
+                                and st.game.date == lineup_date and st.game.tip and tn_step.game.tip
+                                and st.game.tip > tn_step.game.tip))
         lineup.append(row)
     # Second pass: slots nobody is planned into tonight. Fill them so no tonight game is wasted and the fewest
     # moves are needed, in this order: (1) occupant who plays tonight, (2) a displaced starter who plays tonight,
@@ -718,6 +754,33 @@ def build_tonight_lineup(snap, me, book, rid, wdates):
     return dict(today=today, lineup_date=lineup_date, plays_on=plays_on, lineup=lineup, moves=moves,
                 tonight=tonight, used=used, bench_tonight=bench_tonight, moved_in=moved_in, conflicts=conflicts)
 
+def same_night_streams(snap, me, draws, opp_totals, lineup_date):
+    """Tonight's same-night streams (two players, one slot): the ones the plan uses, as an instruction, and the
+    best ones it priced but skipped, so the option is always on the page. P(win) on the same paths."""
+    from optimize.lineup import with_swap, without_swap
+    from optimize.montecarlo import simulate_plan
+    out = []
+    base = p_win(me.totals, opp_totals)
+    for w in getattr(me.plan, "swaps", []) or []:
+        if w.date != lineup_date:
+            continue
+        other = without_swap(me.plan, w) if w.applied else with_swap(me.plan, w)
+        pw_o = p_win(simulate_plan(other, draws), opp_totals)
+        dp = (base - pw_o) if w.applied else (pw_o - base)
+        slot = me.plan.slots[w.slot_index].slot
+        e, l_ = snap.pname(w.early), snap.pname(w.late)
+        if w.applied:
+            txt = (f"stream {slot} tonight: start {e} ({tip_str(w.early_game)}); after his game, lock him if he scores "
+                   f"{w.bar:.1f}+, otherwise bench him and start {l_} before his {tip_str(w.late_game)} tip "
+                   f"({dp * 100:+.1f}pp vs {l_} alone)")
+        else:
+            txt = (f"Also priced: {e} ({tip_str(w.early_game)}) in {slot} before {l_} ({tip_str(w.late_game)}), "
+                   f"swap if under {w.bar:.1f}: {dp * 100:+.1f}pp, {w.gain:.1f} pts. Too small for a mid-night swap")
+        out.append(dict(slot=slot, early=e, late=l_, bar=w.bar, applied=w.applied, dpwin=dp, gain=w.gain, text=txt,
+                        late_tip=tip_str(w.late_game), early_tip=tip_str(w.early_game)))
+    return out
+
+
 def reseat_chains(snap, me, lineup_date, plays_on):
     """The planner numbers its slot chains arbitrarily, which can ask for cosmetic reshuffles (e.g. Bam F->UTIL,
     Queen UTIL->F when both just play tonight). Re-seat each open chain in the slot that needs the fewest moves
@@ -756,6 +819,8 @@ def reseat_chains(snap, me, lineup_date, plays_on):
         slots[dst].seq, slots[dst].fallback, slots[dst].value = old[src]
     for d, a in me.plan.day_assign.items():
         me.plan.day_assign[d] = {perm.get(k, k): v for k, v in a.items()}
+    for w in getattr(me.plan, "swaps", []) or []:
+        w.slot_index = perm.get(w.slot_index, w.slot_index)
 
 
 def build_view(snap, cfg, mode, me, book, locks, moves, in_lineup, lineup_date, plays_on, ctx):
@@ -843,7 +908,11 @@ def build_view(snap, cfg, mode, me, book, locks, moves, in_lineup, lineup_date, 
         later = next((d_ for d_, a_ in sorted(me.plan.day_assign.items()) if pid in a_.values() and d_ > today), None)
         team_ = snap.players.get(pid, {}).get("team")
         g_in = next((x for x in snap.week_games(team_) if x.date == later), None) if later and team_ else None
-        if starts and plays_tonight:
+        late_sw = next((x for x in ctx.get("streams") or [] if x["applied"] and x["late"] == name), None)
+        if late_sw is not None:
+            reason = (f"Goes into {late_sw['slot']} after {late_sw['early']}'s game if {late_sw['early'].split()[-1]} "
+                      f"scores under {late_sw['bar']:.1f} (before his {late_sw['late_tip']} tip).")
+        elif starts and plays_tonight:
             reason = "Moves into the lineup tonight."
         elif g_in is not None:
             reason = (f"Sits tonight; goes in for his {clock(g_in, today)} game." if plays_tonight else

@@ -49,10 +49,28 @@ class SlotPlan:
 
 
 @dataclass
+class Swap:
+    """Same-night stream in one slot: `early` starts; after his game, lock him if he scored >= bar, otherwise bench
+    him and start `late` before his tip (Dec 29 2026: Grayson Allen early, Tyrese Maxey at 9 PM)."""
+    slot_index: int
+    date: str
+    early: str
+    early_game: object
+    late: str
+    late_game: object
+    bar: float
+    gain: float                       # week points over the slot without the extra game
+    applied: bool = False
+    steps: list = field(default_factory=list)       # the slot's steps with the stream
+    old_steps: list = field(default_factory=list)   # ... and without it
+
+
+@dataclass
 class Plan:
     slots: list
     ev: float
     day_assign: dict                  # date -> {slot_index: pid}
+    swaps: list = field(default_factory=list)   # same-night streams: applied ones are in the slots, others priced only
 
 
 def _tipkey(g):
@@ -185,7 +203,157 @@ def plan_week(book: ModelBook, slot_names: list, pool: list, games_by_pid: dict,
     if current and not _reseated and days:
         plan = _fewest_moves_tonight(plan, book, slot_names, pool, games_by_pid, positions, frozen, options, pinned,
                                      blocked, holds, current, days[-1])
+    _same_night_streams(plan, book, slot_names, pool, games_by_pid, positions, pinned, blocked)
     return plan
+
+
+GAME_MIN = 160          # minutes from tip until a game is surely final (NBA games run ~2h15, OT more)
+SWAP_MIN_GAIN = 0.5     # week points: a mid-night swap below this is priced and shown, not applied
+
+
+def _ends_before(g1, g2) -> bool:
+    """g1 is final before g2 tips, so g1's score is known in time to lock it or swap in g2's player."""
+    from datetime import timedelta
+    t1, t2 = getattr(g1, "tip", None), getattr(g2, "tip", None)
+    if t1 is None or t2 is None or g1.date != g2.date or getattr(g2, "started", False):
+        return False
+    return t1 + timedelta(minutes=GAME_MIN) <= t2
+
+
+def _restop(book, s, steps, slots):
+    """Optimal-stopping value of slot s facing `steps`, with lock bars; a player's lock here also costs the slots
+    where he plays later (delta), as in plan_week."""
+    def delta(pid, g):
+        k0 = _tipkey(g)
+        d_ = 0.0
+        for t, sp in enumerate(slots):
+            if t == s or sp.frozen is not None or sp.keep:
+                continue
+            rest = [st for st in sp.seq if _tipkey(st.game) > k0]
+            if not any(st.pid == pid for st in rest):
+                continue
+            base = sp.option or 0.0
+            with_ = chain_value(book, rest)
+            without = chain_value(book, [st for st in rest if st.pid != pid])
+            d_ += max(0.0, max(base, with_ or 0.0) - max(base, without if without is not None else 0.0))
+        return d_
+    V, out = None, []
+    for st in reversed(steps):
+        m, fac = game_model(book, st.pid, st.game)
+        dl = delta(st.pid, st.game)
+        if V is None and dl <= 1e-12:
+            V, th = m.expected(fac), None
+        else:
+            bar = (V or 0.0) + dl
+            V, th = float(expected_max(m, bar, fac)[0]) - dl, bar
+        out.insert(0, Step(st.pid, st.game, th))
+    return V, out
+
+
+def _same_night_streams(plan, book, slot_names, pool, games_by_pid, positions, pinned, blocked):
+    """Two players in one slot on the same night: an unused player whose game is final before the slot's player
+    tips starts first (lock him if he beats the bar, otherwise swap the late player in), or an unused player who
+    tips after the slot's game is final goes in afterwards. The day-by-day assignment can't see this (one player per
+    slot per day), so every such pair is priced here; worthwhile ones are applied, the best others are kept on
+    plan.swaps so the email can show them (Dec 29 2026: "never overlook this option again")."""
+    slots = plan.slots
+    used = {(st.pid, st.game.date) for sp in slots for st in sp.seq}
+    used |= {(sp.fallback[0], sp.fallback[1].date) for sp in slots if sp.fallback}
+    pinned_pd = set(pinned)
+    cands = []
+    for sp in slots:
+        if sp.frozen is not None or sp.keep or sp.hold is not None or not sp.seq:
+            continue
+        s = sp.index
+        base = sp.option or 0.0
+        v_old, old_steps = _restop(book, s, sp.seq, slots)
+        for i, st in enumerate(sp.seq):
+            d = st.game.date
+            if sum(1 for x in sp.seq if x.game.date == d) > 1:
+                continue
+            if s in blocked and d <= blocked[s]:
+                continue
+            for u in pool:
+                if (u, d) in used or (u, d) in pinned_pd or not eligible(slot_names[s], positions.get(u)):
+                    continue
+                gu = next((g for g in games_by_pid.get(u, []) if g.date == d), None)
+                if gu is None or getattr(gu, "started", False):
+                    continue
+                m, fac = game_model(book, u, gu)
+                if m.expected(fac) <= 1e-9:
+                    continue
+                if _ends_before(gu, st.game) and (st.pid, d) not in pinned_pd:
+                    pos, early, eg, late, lg = i, u, gu, st.pid, st.game
+                elif _ends_before(st.game, gu):
+                    pos, early, eg, late, lg = i + 1, st.pid, st.game, u, gu
+                else:
+                    continue
+                new = sp.seq[:pos] + [Step(u, gu, None)] + sp.seq[pos:]
+                v_new, steps = _restop(book, s, new, slots)
+                gain = max(base, v_new or 0.0) - max(base, v_old or 0.0)
+                bar = next(x.threshold for x in steps if x.pid == early and x.game.date == d)
+                cands.append(Swap(s, d, early, eg, late, lg, float(bar or 0.0), float(gain),
+                                  steps=steps, old_steps=list(sp.seq)))
+    cands.sort(key=lambda w: -w.gain)
+    taken_sd, taken_u, keep = set(), set(), []
+    for w in cands:
+        if (w.slot_index, w.date) in taken_sd:
+            continue
+        extra = w.early if w.late == next(st.pid for st in w.old_steps if st.game.date == w.date) else w.late
+        if (extra, w.date) in taken_u:
+            continue
+        if w.gain >= SWAP_MIN_GAIN:
+            w.applied = True
+            taken_u.add((extra, w.date))
+        taken_sd.add((w.slot_index, w.date))
+        keep.append(w)
+    applied = [w for w in keep if w.applied]
+    if applied:
+        before = Plan(list(slots), plan.ev, {d: dict(a) for d, a in plan.day_assign.items()})
+        for w in applied:
+            _apply(plan, w)
+        from optimize.montecarlo import Draws, simulate_plan
+        dr = Draws(book, 4000, 12345)
+        if simulate_plan(plan, dr).mean() < simulate_plan(before, dr).mean():
+            plan.slots, plan.day_assign, plan.ev = before.slots, before.day_assign, before.ev   # joint sim says no
+            for w in applied:
+                w.applied = False
+    plan.swaps = [w for w in keep if w.applied or w.gain > 0.05][:8]
+
+
+def _apply(plan, w):
+    """Put swap w into the plan: the slot gets both games that night; the early player is who sits there at tip."""
+    import copy
+    sp = copy.copy(plan.slots[w.slot_index])
+    sp.seq = list(w.steps)
+    sp.value = sp.value + w.gain
+    plan.slots[w.slot_index] = sp
+    plan.ev += w.gain
+    plan.day_assign.setdefault(w.date, {})[w.slot_index] = w.early
+
+
+def with_swap(plan, w):
+    """A copy of the plan with swap w applied (to price a swap the plan didn't take)."""
+    import copy
+    p = Plan(list(plan.slots), plan.ev, {d: dict(a) for d, a in plan.day_assign.items()}, list(plan.swaps))
+    w2 = copy.copy(w)
+    _apply(p, w2)
+    return p
+
+
+def without_swap(plan, w):
+    """A copy of the plan with applied swap w taken out (to price what it adds)."""
+    import copy
+    p = Plan(list(plan.slots), plan.ev, {d: dict(a) for d, a in plan.day_assign.items()}, list(plan.swaps))
+    sp = copy.copy(p.slots[w.slot_index])
+    sp.seq = list(w.old_steps)
+    sp.value -= w.gain
+    p.slots[w.slot_index] = sp
+    p.ev -= w.gain
+    first = next((st.pid for st in w.old_steps if st.game.date == w.date), None)
+    if first:
+        p.day_assign.setdefault(w.date, {})[w.slot_index] = first
+    return p
 
 
 
