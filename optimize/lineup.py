@@ -294,13 +294,20 @@ def _same_night_streams(plan, book, slot_names, pool, games_by_pid, positions, p
                 k_e = next(k for k, x in enumerate(steps) if x.pid == early and x.game.date == d)
                 sp_ = None
                 if k_e == 0 and steps[k_e].threshold is not None:
-                    sp_ = _spill(book, slots, slot_names, positions, pinned_pd, blocked, s, late, lg, steps)
-                    if sp_ is not None:   # a lock costs the late player only what he can't earn in another slot
-                        m_e, f_e = game_model(book, early, eg)
-                        dl_e = steps[0].threshold - (v_after := _restop(book, s, steps[1:], slots)[0] or 0.0)
-                        nb = steps[0].threshold - sp_["G"]
-                        steps[0] = Step(early, eg, float(nb))
-                        v_new = float(expected_max(m_e, nb, f_e)[0]) - dl_e + sp_["G"]
+                    # a lock costs the late player only what he can't earn in another slot. Each option's G is what
+                    # he adds there IF the early player locks; a seat swap's cost is paid either way.
+                    m_e, f_e = game_model(book, early, eg)
+                    bar0 = steps[0].threshold
+                    dl_e = bar0 - (_restop(book, s, steps[1:], slots)[0] or 0.0)
+                    best_v = v_new
+                    for o in _spill(book, slots, slot_names, positions, pinned_pd, blocked, s, late, lg, steps):
+                        nb = bar0 - o["G"]
+                        v_o = float(expected_max(m_e, nb, f_e)[0]) - dl_e + o["G"] - o.get("cost", 0.0)
+                        if v_o > (best_v or 0.0) + 1e-9:
+                            best_v, sp_ = v_o, dict(o, bar=float(nb))
+                    if sp_ is not None:
+                        steps[0] = Step(early, eg, sp_["bar"])
+                        v_new = best_v
                 gain = max(base, v_new or 0.0) - max(base, v_old or 0.0)
                 bar = steps[k_e].threshold
                 cands.append(Swap(s, d, early, eg, late, lg, float(bar or 0.0), float(gain), spill=sp_,
@@ -348,12 +355,12 @@ def _spill(book, slots, slot_names, positions, pinned_pd, blocked, s, late, lg, 
     late player goes in (T's score is dropped) when x_T < W, the value of t with the late player tonight, else T is
     locked. Gain over not having that choice: G = E[max(X_T, W)] - E[max(X_T, C_t)] (C_t = t's value after T).
     The late player must have no games in slots other than s (so his later games are not double counted).
-    Returns the best t as dict(t, T, T_game, W, G, thr_L, later) or None (Dec 29 2026 recheck: Allen's bar fell
+    Returns every option as dict(t, T, T_game, W, G, thr_L, later[, cost, reseat]); the caller picks the best (Dec 29 2026 recheck: Allen's bar fell
     from ~52 to ~37 once Maxey could take Claxton's slot)."""
     if any(st.pid == late for k, sp in enumerate(slots) if k != s for st in sp.seq):
-        return None
+        return []
     m_l, f_l = game_model(book, late, lg)
-    best = None
+    opts = []
 
     def simple(k, sp):
         return (k != s and sp.frozen is None and not sp.keep and sp.hold is None and not sp.option and sp.seq
@@ -379,8 +386,8 @@ def _spill(book, slots, slot_names, positions, pinned_pd, blocked, s, late, lg, 
         later = [Step(x.pid, x.game, x.threshold) for x in sp.seq[1:]]
         if _ends_before(T.game, lg):
             G, W, C = gain_into(t, T, later, sp.option or 0.0)
-            if G > 1e-9 and (best is None or G > best["G"]):
-                best = dict(t=t, T=T.pid, T_game=T.game, W=W, G=G, thr_L=C, later=later)
+            if G > 1e-9:
+                opts.append(dict(t=t, T=T.pid, T_game=T.game, W=W, G=G, thr_L=C, later=later))
             continue
         # T's game runs past the late tip: swap tonight's seats with an early player in another slot b (each keeps
         # his slot's later chain), so the late player has somewhere to go (Dec 29 recheck: Claxton to UTIL, Bam to F)
@@ -399,12 +406,11 @@ def _spill(book, slots, slot_names, positions, pinned_pd, blocked, s, late, lg, 
             v_b2, st_b = _restop(book, b, [Step(T.pid, T.game, None)] + sb.seq[1:], slots)
             cost = (v_t or 0.0) + (v_b or 0.0) - (v_t2 or 0.0) - (v_b2 or 0.0)
             G, W, C = gain_into(t, Tb, later, 0.0)
-            net = G - cost
-            if net > 1e-9 and (best is None or net > best["G"]):
-                best = dict(t=t, T=Tb.pid, T_game=Tb.game, W=W, G=net, thr_L=C, later=later,
-                            reseat=dict(b=b, t_steps=st_t, b_steps=st_b, t_old=list(sp.seq), b_old=list(sb.seq),
-                                        into_t=Tb.pid, into_b=T.pid))
-    return best
+            if G > 1e-9:
+                opts.append(dict(t=t, T=Tb.pid, T_game=Tb.game, W=W, G=G, cost=cost, thr_L=C, later=later,
+                                 reseat=dict(b=b, t_steps=st_t, b_steps=st_b, t_old=list(sp.seq), b_old=list(sb.seq),
+                                             into_t=Tb.pid, into_b=T.pid)))
+    return opts
 
 
 def _apply(plan, w):
