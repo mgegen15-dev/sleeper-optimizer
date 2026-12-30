@@ -19,6 +19,43 @@ def send(cfg: dict, subject: str, text: str, html: str) -> None:
     msg["Subject"], msg["From"], msg["To"] = subject, user, to
     msg.set_content(text)
     msg.add_alternative(html, subtype="html")
-    with smtplib.SMTP_SSL(ec["smtp_host"], ec["smtp_port"], context=ssl.create_default_context(), timeout=30) as s:
-        s.login(user, pwd)
-        s.send_message(msg)
+    _deliver(ec, user, pwd, msg)
+
+
+class SendFailed(RuntimeError):
+    pass
+
+
+def _deliver(ec, user, pwd, msg, attempts=4, sleep=None):
+    """Gmail sometimes drops the connection (Dec 30 2026: the 5 PM email was lost twice to
+    SMTPServerDisconnected). Retry with backoff, alternating SSL 465 and STARTTLS 587, and say which phase failed
+    (connect / login / send) so the log shows the cause without any email content."""
+    import time
+    sleep = sleep or time.sleep
+    routes = [(ec["smtp_host"], int(ec["smtp_port"]), True), (ec["smtp_host"], 587, False)]
+    errs = []
+    for i in range(attempts):
+        host, port, use_ssl = routes[i % len(routes)]
+        phase = "connect"
+        try:
+            ctx = ssl.create_default_context()
+            if use_ssl:
+                s = smtplib.SMTP_SSL(host, port, context=ctx, timeout=60)
+            else:
+                s = smtplib.SMTP(host, port, timeout=60)
+                s.ehlo()
+                s.starttls(context=ctx)
+                s.ehlo()
+            with s:
+                phase = "login"
+                s.login(user, pwd)
+                phase = "send"
+                s.send_message(msg)
+            return port
+        except smtplib.SMTPAuthenticationError as e:
+            raise SendFailed(f"login refused on port {port} (code {e.smtp_code}): check GMAIL_APP_PASSWORD") from e
+        except (smtplib.SMTPException, OSError) as e:
+            errs.append(f"{type(e).__name__} at {phase} on {port}")
+            if i < attempts - 1:
+                sleep(min(60, 5 * 2 ** i))
+    raise SendFailed("email not sent after %d tries: %s" % (attempts, "; ".join(errs)))
