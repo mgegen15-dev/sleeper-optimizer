@@ -170,3 +170,19 @@ def test_locking_the_early_player_frees_the_late_players_later_games():
     off = without_swap(on, next(x for x in on.swaps if x.applied and x.late == "L"))
     gain_sim = simulate_plan(on, dr).mean() - simulate_plan(off, dr).mean()
     assert abs(gain_sim - w.gain) < 0.4 and gain_sim > 0, (gain_sim, w.gain)
+
+
+def test_email_says_where_the_freed_games_go():
+    """The stream line names where the late player's later games go if the early one is locked (Dec 30 2026)."""
+    from types import SimpleNamespace
+    import main as Mn
+    book = Book({"L": M("L", 40), "E": M("E", 30, r=list(R * 1.4)), "T": M("T", 24), "U": M("U", 15)})
+    games = {"L": [G(TUE, 21), G(THU, 19)], "E": [G(TUE, 18)], "T": [G(TUE, 19)], "U": [G(THU, 19)]}
+    pos = {"L": ["SG"], "E": ["SG"], "T": ["PF"], "U": ["PF"]}
+    plan = plan_week(book, ["SG", "UTIL"], ["L", "E", "T", "U"], games, pos, pinned={("T", TUE): 1})
+    dr = Draws(book, 4000, 3)
+    me = SimpleNamespace(plan=plan, totals=simulate_plan(plan, dr))
+    snap = SimpleNamespace(pname=lambda p: {"L": "Late Guy", "E": "Early Guy", "T": "Tee Guy", "U": "You Guy"}[p])
+    rows = Mn.same_night_streams(snap, me, dr, simulate_plan(plan, dr) * 0 + 40.0, TUE, book=book)
+    row = next(r for r in rows if r["early"] == "Early Guy")
+    assert "later games still count elsewhere: Late Guy (" in row["text"] and ") at UTIL" in row["text"], row["text"]

@@ -808,6 +808,15 @@ def same_night_streams(snap, me, draws, opp_totals, lineup_date, book=None):
                 b_slot = me.plan.slots[rs["b"]].slot
                 spill = (f"; seat {t_name} at {t_slot} and {snap.pname(rs['into_b'])} at {b_slot} tonight so {l_} has "
                          f"a slot to go to" + spill)
+        if getattr(w, "freed", None) and w.freed.get("mods"):
+            moves = []
+            for t, steps in sorted(w.freed["mods"].items()):
+                had = {(st.pid, st.game.date) for st in me.plan.slots[t].seq}
+                for st in steps:
+                    if (st.pid, st.game.date) not in had:
+                        moves.append(f"{snap.pname(st.pid)} ({tip_str(st.game)}) at {me.plan.slots[t].slot}")
+            if moves:
+                spill += f"; if you lock him, {slot}'s later games still count elsewhere: " + ", ".join(moves)
         if w.applied:
             txt = (f"stream {slot} tonight: start {e} ({tip_str(w.early_game)}); after his game, lock him if he scores "
                    f"{w.bar:.1f}+, otherwise bench him and start {l_} before his {tip_str(w.late_game)} tip"
@@ -871,6 +880,8 @@ def reseat_chains(snap, me, lineup_date, plays_on):
             w.spill["t"] = perm.get(w.spill["t"], w.spill["t"])
             if w.spill.get("reseat"):
                 w.spill["reseat"]["b"] = perm.get(w.spill["reseat"]["b"], w.spill["reseat"]["b"])
+        if getattr(w, "freed", None):
+            w.freed["mods"] = {perm.get(k, k): v for k, v in w.freed["mods"].items()}
 
 
 def build_view(snap, cfg, mode, me, book, locks, moves, in_lineup, lineup_date, plays_on, ctx):
