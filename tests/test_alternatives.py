@@ -97,3 +97,32 @@ def test_free_agent_that_clears_the_bar_becomes_the_action():
     ctx2 = dict(move_cards=[])
     M.attach_alternatives(ctx2, considered, snap)
     assert not ctx2["move_cards"] and "doesn't clear the +3.0pp bar" in ctx2["best_alternative"]["text"]
+
+
+def test_a_player_seated_in_another_slot_tonight_is_not_a_runner_up():
+    """Dec 31 2026: two UTIL slots took two bench players; each card listed the other as 'better, start him
+    instead' (a seat swap), and the email flagged a contradiction. The pick is priced as the plan itself."""
+    from optimize.montecarlo import p_win
+    from tests.test_locks import games
+    snap = make_snap(jerome=12.0)
+    m = snap.matchups[6][0]
+    m.update(starters_points=[14.0, 12.0], points=26.0)       # both starters weak and idle tonight
+    snap.team_games["MIA"] = games("MIA", [("2026-11-23", 18, True), ("2026-11-25", 18, True)])
+    snap.team_games["MEM"] = games("MEM", [("2026-11-25", 19, True), ("2026-11-29", 19, False)])
+    snap.team_games["WAS"] = games("WAS", [("2026-11-24", 18, True)])
+    for pid in ("2065", "2091"):
+        for lg in snap.logs[pid]:
+            lg.fp += 25.0                                    # two strong bench players tonight, one per UTIL
+    book = ModelBook(snap.logs, snap.players, snap.proj, CFG)
+    dr = Draws(book, 3000, 9)
+    opp = solve_team(snap, 8, book, dr)
+    me = solve_team(snap, 10, book, dr, vs=opp.totals)
+    res = alt.evaluate(snap, CFG, book, me, opp.totals, dr, values_ros={})
+    day = min(me.plan.day_assign)
+    tonight = me.plan.day_assign[day]
+    assert sum(1 for c in res if c.get("moved")) == 2, "both UTIL slots take a bench player tonight"
+    for c in res:
+        others = {p for sl, p in tonight.items() if sl != c["slot_index"]}
+        assert not [r for r in c["runners_up"] if r["source"] == "bench" and r["pid"] in others]
+        if c.get("moved"):
+            assert abs(c["pick"]["pwin"] - p_win(me.totals, opp.totals)) < 1e-12
