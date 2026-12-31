@@ -75,7 +75,12 @@ def evaluate(snap, cfg, book, me, opp_totals, draws, values_ros: dict, max_fa: i
         bench_occ = not moved_here          # moved slot: keep the engine's choices (it already benches whoever it drops)
         occupant_plays = s.pid and _tonight(snap, s.pid, day) is not None
         cands = []
+        seated_elsewhere = {p_ for sl, p_ in tonight_assign.items() if sl != s.index}
         for p in bench:
+            # already starting tonight in another slot (Dec 31 2026: Giannis and Bam both into UTIL): moving him here
+            # is only a seat swap, not an alternative; listing him made each UTIL card say "start the other instead"
+            if p in seated_elsewhere:
+                continue
             if eligible(s.slot, inp["positions"].get(p) or snap.players.get(p, {}).get("fantasy_positions")):
                 pw, ev, tot = run(inp, s.index, p, bench_occ)
                 cands.append(dict(pid=p, name=snap.pname(p), source="bench", drop=None, pwin=pw, ev=ev, tot=tot))
@@ -107,6 +112,8 @@ def evaluate(snap, cfg, book, me, opp_totals, draws, values_ros: dict, max_fa: i
         pick = next((c for c in cands if c["pid"] == pick_pid), None) if moved else keep
         if pick is None:
             pick = keep
+        elif moved:                          # the pick IS tonight's plan: price it as the plan, not a pinned re-plan
+            pick = dict(pick, pwin=p_win(me.totals, opp_totals), ev=me.ev, tot=me.totals)
         from optimize.selfcheck import paired
         pick_plan = run.plans.get((s.index, pick.get("pid"))) or me.plan
         later_use = {}
