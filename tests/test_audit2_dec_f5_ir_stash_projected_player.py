@@ -16,14 +16,14 @@ class FlatSeason:                                   # playoff odds unchanged by 
         return {10: 0.5, 8: 0.5}, None
 
 
-def _run(proj):
+def _run(proj, status="Out", allow_dtd=0):
     cfg = copy.deepcopy(CFG)
     cfg["sims"].update(n_week=2000, n_screen=500)
     snap = make_snap(jerome=12.0); snap.my_rid = 10
     snap.players = copy.deepcopy(PLAYERS)
-    snap.players["1272"]["injury_status"] = "Out"                     # Davis (bench), WAS plays Sat 11/28
+    snap.players["1272"]["injury_status"] = status                    # Davis (bench), WAS plays Sat 11/28
     snap.proj = proj
-    snap.league["settings"].update(reserve_slots=1, reserve_allow_out=1, waiver_budget=100)
+    snap.league["settings"].update(reserve_slots=1, reserve_allow_out=1, reserve_allow_dtd=allow_dtd, waiver_budget=100)
     snap.players["7777"] = dict(first_name="Free", last_name="Agent", team="PHX", fantasy_positions=["SF"], position="SF")
     snap.team_games["PHX"] = games("PHX", [("2026-11-28", 19, False)])
     snap.logs["7777"] = [GameLog("7777", f"2026-11-{d:02d}", 5, "PHX", "XXX", 45.0) for d in range(10, 22)]

@@ -351,7 +351,7 @@ def analyse(snap, cfg, mode, timings, state=None):
     from optimize import ir as irw        # IR watch: activation needed / close to returning / open IR slot
     try:
         for c in irw.ir_actions(snap, rid):
-            if c["kind"] == "activate":
+            if c["kind"] in ("activate", "check"):
                 ctx.setdefault("move_cards", []).insert(0, dict(text=c["text"], dpwin=None, also_text=c["also_text"]))
             else:
                 ctx["assumptions"].insert(0, f"IR: {c['text']}. {c['also_text']}")
