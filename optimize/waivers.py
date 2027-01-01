@@ -102,9 +102,7 @@ def evaluate(snap, cfg, book, book_ros, me_week, opp_week, season, base_po, toda
     # IR instead of a drop: an open IR slot + an IR-eligible active player (per league reserve_allow_* settings).
     # Cost: he can't start while on IR (his games this week are removed); he stays on the roster for later.
     st_ = snap.league["settings"]
-    allowed = {"Out": st_.get("reserve_allow_out"), "Sus": st_.get("reserve_allow_sus"), "DTD": st_.get("reserve_allow_dtd"),
-               "GTD": st_.get("reserve_allow_dtd"), "Questionable": st_.get("reserve_allow_dtd"), "Doubtful": st_.get("reserve_allow_doubtful"),
-               "COV": st_.get("reserve_allow_cov"), "DNR": st_.get("reserve_allow_dnr"), "NA": st_.get("reserve_allow_na")}
+    from optimize.ir import can_move_to_ir
     open_ir = int(st_.get("reserve_slots", 0)) - len(reserve)
     stash = None
     if open_ir > 0:
@@ -115,7 +113,7 @@ def evaluate(snap, cfg, book, book_ros, me_week, opp_week, season, base_po, toda
             pj = (getattr(snap, "proj", None) or {}).get(p) or {}
             return any((pj.get(g.date) or 0.0) >= min_pts for g in (snap.week_games(team) if team else []) if not g.started)
         elig = [p for p in r["players"] if p not in reserve and p not in frozen_p and p not in today_lineup
-                and allowed.get(snap.players.get(p, {}).get("injury_status") or "", 0) and not still_projected(p)]
+                and can_move_to_ir(st_, snap.players.get(p, {}).get("injury_status")) and not still_projected(p)]
         if elig and not spots:       # with an empty spot there is nothing to make room for
             stash = min(elig, key=lambda p: value_ros.get(p, 0.0) * book.get(p).p_play)
 
