@@ -17,6 +17,7 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 from optimize.lock import eligible, single_slot_value
+from optimize.season import _recovered
 
 _pwv_cache = {}
 
@@ -30,7 +31,9 @@ def player_week_value(book_ros, snap, pid, weeks=None) -> float:
     vals = []
     for w in weeks:
         gs = snap.week_games(team, w) if team else []
-        vals.append(single_slot_value(book_ros, pid, gs)[0] if gs else 0.0)
+        # same availability rule as the season sim: tags fade by week, ESPN return dates bring a player back
+        b = _recovered(book_ros, snap, [pid], w) if gs else book_ros
+        vals.append(single_slot_value(b, pid, gs)[0] if gs else 0.0)
     v = float(np.mean(vals)) if vals else 0.0
     _pwv_cache[key] = v
     return v
