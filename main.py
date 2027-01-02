@@ -127,6 +127,8 @@ def analyse(snap, cfg, mode, timings, state=None):
     considered, swap_checks, vals = [], [], None
     try:
         book_ros_alt = ModelBook(completed_logs(snap.logs, snap.team_games), snap.players, snap.proj, cfg, proj_dates=wdates, ros=True)
+        from optimize.season import return_dates as _rdates0
+        book_ros_alt.return_dates = _rdates0(getattr(book, "news_items", None), snap.players)
         vals = {str(p): tr.player_week_value(book_ros_alt, snap, str(p)) for p in snap.roster(rid)["players"]}
         considered = alt.evaluate(snap, cfg, book, me, opp.totals, draws, vals)
         swap_checks = sc.check_swaps(considered, opp.totals)
