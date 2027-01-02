@@ -17,6 +17,7 @@ from tests.test_locks import make_snap
 CFG = yaml.safe_load(open(os.path.join(os.path.dirname(M.__file__), "config.yaml"), encoding="utf-8"))
 CFG["locks"]["ineligible"] = {}
 CFG["sims"]["n_week"] = 3000
+CFG["model"]["ratio_spread"] = 1.0      # these fixtures were built on the pre-Jan 2 shape; they test wording, not spread
 
 
 def _analyse(monkeypatch, tmp_path, jerome=38.0, mode="postgame"):
