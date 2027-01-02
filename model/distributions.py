@@ -180,6 +180,10 @@ class ModelBook:
             cv = mc["fallback_cv"]
             R = rng.gamma(1 / cv ** 2, cv ** 2, K)
         R = R / R.mean()
+        k = mc.get("ratio_spread") or 1.0          # widen around 1 for mean uncertainty (calibrated on z-score SD)
+        if k != 1.0:
+            R = np.clip(1.0 + k * (R - 1.0), 0.0, None)
+            R = R / R.mean()
         table = mc["ros_play_prob"] if self.ros else mc["injury_play_prob"]
         m = PlayerModel(pid, float(max(mu, 0.0)), np.asarray(R, float), play_prob(self.status(pid), table), grp, n, parts)
         self._cache[pid] = m

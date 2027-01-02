@@ -22,6 +22,9 @@ model:
   opp_adjust_cap: 0.05        # opponent adjustment capped at +/-5%
   opp_adjust_shrink_games: 25 # pseudo-games of "average opponent" added before computing the factor
   residual_samples: 400       # size of each player's outcome sample
+  # Jan 2 2027: forecasts were too narrow (z-score SD 1.11 over 275 games Dec 1 - Jan 1; 7.3% beyond |z|>2).
+  # The own-ratio shape leaves out uncertainty in the mean, so each ratio's distance from 1 is scaled by this.
+  ratio_spread: 1.10
   fallback_cv: 0.35           # shape used when a player has no history at all (gamma, this CV)
   out_but_projected_p: 0.3      # Sleeper lists him Out but still projects him TONIGHT (n=1 evidence, Dec 14): long shot, check before tip
   out_but_projected_min_pts: 5.0
