@@ -205,6 +205,8 @@ def analyse(snap, cfg, mode, timings, state=None):
         try:
             t = time.time()
             book_ros = ModelBook(completed_logs(snap.logs, snap.team_games), snap.players, snap.proj, cfg, proj_dates=wdates, ros=True)
+            from optimize.season import return_dates as _rdates
+            book_ros.return_dates = _rdates(getattr(book, "news_items", None), snap.players)
             wt = {k: v.totals for k, v in teams.items()}
             full = SeasonSim(snap, cfg, book_ros, wt, sims["n_season"], sims["seed"])
             base = full.run()[0]

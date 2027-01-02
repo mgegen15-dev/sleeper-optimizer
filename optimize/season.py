@@ -55,28 +55,48 @@ def history(snap):
 
 def _recovered(book, snap, pool, week):
     """Book copy whose injured players' P(play) has partly recovered by `week` (see config ros_recovery_per_week).
-    Players who haven't played in the last 3 weeks (long-term absences) don't recover."""
+    Players who haven't played in the last 3 weeks (long-term absences) don't recover, unless ESPN gives a
+    return date (book.return_dates, pid -> ISO date): then his P(play) that week is healthy for the share of his
+    team's games on or after that date, and zero before it."""
     import copy as _copy
+    from dataclasses import replace as _r
+    from datetime import timedelta
     k = week - snap.week - 1                       # 0 for next week
     rate = book.cfg["model"].get("ros_recovery_per_week", 0.0)
-    if k <= 0 or rate <= 0:
+    rdates = getattr(book, "return_dates", None) or {}
+    back = [p for p in pool if p in rdates]
+    if not back and (k <= 0 or rate <= 0):
         return book
     healthy = book.cfg["model"]["ros_play_prob"]["healthy"]
-    from datetime import timedelta
     cutoff = (snap.now - timedelta(days=21)).date().isoformat()
     b2 = _copy.copy(book)
     b2._cache = dict(book._cache)
     for p in pool:
         m = book.get(p)
-        if m.p_play >= healthy:
+        if p in rdates:
+            team = snap.players.get(p, {}).get("team")
+            dates = [g.date for g in (snap.week_games(team, week) if team else [])]
+            share = (sum(1 for d in dates if d >= rdates[p][:10]) / len(dates)) if dates else 0.0
+            b2._cache[p] = _r(m, p_play=healthy * share)
+            continue
+        if k <= 0 or rate <= 0 or m.p_play >= healthy:
             continue
         recent = any(g.date >= cutoff for g in book.logs.get(p, []))
         if not recent:
             continue
         frac = 1 - (1 - rate) ** k
-        from dataclasses import replace as _r
         b2._cache[p] = _r(m, p_play=m.p_play + (healthy - m.p_play) * frac)
     return b2
+
+
+def return_dates(news_items: dict, players: dict) -> dict:
+    """pid -> ESPN return date for players ESPN lists Out with a return date and Sleeper also tags injured."""
+    out = {}
+    for pid, it in (news_items or {}).items():
+        rd = getattr(it, "return_date", None)
+        if rd and (getattr(it, "status", "") or "").lower() == "out" and (players.get(pid, {}).get("injury_status")):
+            out[pid] = rd[:10]
+    return out
 
 
 def team_week_mu(book: ModelBook, snap, roster, week: int) -> float:
